@@ -8,23 +8,9 @@ from typing import Protocol
 
 from .models import Import, ParsedSource, Symbol, SymbolKind
 
-try:
-    import tree_sitter  # type: ignore[import-not-found]
-except ImportError:  # Optional until language grammar packages are selected.
-    tree_sitter = None
-
 
 class SourceParser(Protocol):
     def parse(self, source: str, *, file: str, language: str) -> ParsedSource: ...
-
-
-def tree_sitter_available() -> bool:
-    """Report whether the Tree-sitter runtime is installed.
-
-    Grammar packages are intentionally selected per language in a later phase;
-    the deterministic parsers below keep Phase 2 usable without network access.
-    """
-    return tree_sitter is not None
 
 
 class RegexParser:
