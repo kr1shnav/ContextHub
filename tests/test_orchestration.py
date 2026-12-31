@@ -1,9 +1,12 @@
 from pathlib import Path
 
+from context_hub.orchestration import ContextOrchestrator
 from context_hub.orchestration.models import ContextBudget, ContextPlan
 from context_hub.orchestration.orchestrator import _apply_reasoning, _budget, _evidence, _packet
+from context_hub.providers import MockProvider
 from context_hub.providers.models import TaskAnalysis
 from context_hub.retrieval.models import RetrievalResult
+from context_hub.storage import index_repository
 
 
 def test_explicit_candidate_path_is_materialized_and_prioritized(tmp_path: Path):
@@ -99,3 +102,50 @@ def test_budget_respects_file_and_token_limits():
     ]
     selected = _budget(evidence, ContextBudget(max_files=2, max_tokens=70))
     assert [item.path for item in selected] == ["a.py"]
+
+
+def _pack(root: Path, task: str, **limits):
+    index_repository(root)
+    return ContextOrchestrator(root, MockProvider(), budget=ContextBudget(**limits)).build(task)
+
+
+def test_direct_match_ranks_above_files_linked_to_weaker_matches(tmp_path: Path):
+    (tmp_path / "billing.py").write_text("def compute_invoice_total():\n    pass\n")
+    (tmp_path / "total.py").write_text("import alpha\nimport beta\n")
+    (tmp_path / "alpha.py").write_text("x = 1\n")
+    (tmp_path / "beta.py").write_text("x = 1\n")
+    paths = [item.path for item in _pack(tmp_path, "How is the invoice total computed?").files]
+    assert paths[0] == "billing.py"
+    assert paths.index("total.py") < paths.index("alpha.py")
+
+
+def test_many_symbols_in_one_file_do_not_use_up_the_budget(tmp_path: Path):
+    many = "".join(f"def invoice_{number}():\n    pass\n" for number in range(40))
+    (tmp_path / "invoices.py").write_text(many)
+    (tmp_path / "invoice_store.py").write_text("def save():\n    pass\n")
+    packet = _pack(tmp_path, "invoice store", max_tokens=600)
+    assert {item.path for item in packet.files} == {"invoices.py", "invoice_store.py"}
+
+
+def test_oversized_match_contributes_an_excerpt_within_budget(tmp_path: Path):
+    filler = "".join(f"def helper_{number}():\n    return {number}\n\n" for number in range(400))
+    target = "def cancel_subscription():\n    return 'cancelled'\n"
+    (tmp_path / "service.py").write_text(filler + target)
+    packet = _pack(tmp_path, "cancel subscription", max_tokens=500)
+    assert [item.path for item in packet.files] == ["service.py"]
+    item = packet.files[0]
+    assert "return 'cancelled'" in item.content
+    assert "helper_0" not in item.content
+    assert item.metadata["excerpt_lines"] == [[1201, 1202]]
+    assert "excerpt" in item.reason
+    assert packet.statistics.estimated_tokens <= 500
+
+
+def test_excerpt_uses_following_symbol_when_the_end_is_unknown(tmp_path: Path):
+    filler = "".join(f"function helper{number}() {{\n}}\n" for number in range(400))
+    (tmp_path / "app.js").write_text(
+        "function openDialog() {\n  show();\n}\n" + filler, encoding="utf-8"
+    )
+    item = _pack(tmp_path, "open dialog", max_tokens=500).files[0]
+    assert item.metadata["excerpt_lines"] == [[1, 3]]
+    assert "show();" in item.content

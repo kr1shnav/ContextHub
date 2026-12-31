@@ -10,9 +10,12 @@ from ..providers import LLMProvider, ProviderError
 from ..providers.config import ProviderSettings
 from ..providers.models import GenerationRequest, TaskAnalysis
 from ..providers.prompts import SYSTEM_PROMPT
-from ..retrieval import RetrievalEngine, RetrievalQuery
+from ..retrieval import RetrievalEngine
 from ..scanner import scan_repository
 from .models import ContextBudget, ContextEvidence, ContextPacket, ContextPlan, ContextStatistics
+
+GRAPH_DECAY = 0.5
+MIN_EXCERPT_TOKENS = 100
 
 
 class ContextOrchestrator:
@@ -72,6 +75,7 @@ class ContextOrchestrator:
             self.root,
             graph_items,
             self.budget,
+            {item.path: item.parsed.symbols for item in repository.files if item.parsed},
         )
 
     def _reason(
@@ -115,7 +119,7 @@ def _merge_results(root: Path, queries: list[str], limit: int):
     merged = {}
     engine = RetrievalEngine(db)
     for query in queries:
-        for result in engine.search(RetrievalQuery(task=query, max_results=limit)):
+        for result in engine.rank_files(query, limit):
             old = merged.get(result.item_id)
             if old is None or result.score > old.score:
                 merged[result.item_id] = result
@@ -162,6 +166,13 @@ def _expand(graph: CodeGraph, paths, hops, deps, dependents):
     return found
 
 
+def _estimated_tokens(path: Path) -> int:
+    try:
+        return max(1, path.stat().st_size // 4)
+    except OSError:
+        return 1
+
+
 def _evidence(results, graph_items, root, paths, priority_paths=()):
     evidence = [
         ContextEvidence(
@@ -177,7 +188,6 @@ def _evidence(results, graph_items, root, paths, priority_paths=()):
         for r in results
         if r.path in paths
     ]
-    seen = {(e.path, e.symbol) for e in evidence}
     priorities = set(priority_paths)
     for item in evidence:
         if item.path in priorities:
@@ -189,7 +199,6 @@ def _evidence(results, graph_items, root, paths, priority_paths=()):
         file_path = (root / path).resolve()
         if not file_path.is_file() or not file_path.is_relative_to(root):
             continue
-        size = file_path.stat().st_size
         evidence.append(
             ContextEvidence(
                 id=f"analysis:{path}",
@@ -197,26 +206,30 @@ def _evidence(results, graph_items, root, paths, priority_paths=()):
                 source="analysis",
                 score=0.9,
                 reason="Explicit task-analysis candidate",
-                estimated_tokens=max(1, size // 4),
+                estimated_tokens=_estimated_tokens(file_path),
                 metadata={"candidate": True},
             )
         )
-        seen.add((path, None))
-    for path, edge, distance, source in graph_items:
-        key = (path, None)
-        if key not in seen:
+    # A linked file is only as relevant as the match that led to it.
+    scores = {e.path: e.score for e in evidence}
+    seen_paths = set(scores)
+    for path, edge, distance, source in sorted(
+        graph_items, key=lambda item: (-scores.get(item[3], 1.0) * GRAPH_DECAY ** item[2], item[0])
+    ):
+        if path not in seen_paths:
             evidence.append(
                 ContextEvidence(
                     id=f"graph:{source}:{path}:{distance}",
                     path=path,
                     source="graph",
-                    score=max(0.1, 0.7 - distance * 0.15),
+                    score=scores.get(source, 1.0) * GRAPH_DECAY**distance,
                     reason=f"{edge} related to {source}",
                     distance=distance,
+                    estimated_tokens=_estimated_tokens(root / path),
                     metadata={"edge": str(edge)},
                 )
             )
-            seen.add(key)
+            seen_paths.add(path)
     return sorted(
         evidence, key=lambda e: (0 if e.path in priorities else 1, -e.score, e.path, e.symbol or "")
     )
@@ -233,34 +246,81 @@ def _apply_reasoning(evidence, reasoning, paths, priority_paths=()):
     )
 
 
+def _token_limit(budget: ContextBudget) -> int:
+    return min(budget.max_tokens, budget.max_characters // 4)
+
+
+def _allowance(item, used: int, limit: int) -> int:
+    """Return the tokens a file may use, or 0 when it does not fit.
+
+    A file that does not fit whole may still contribute an excerpt of its matching
+    symbols, using at most half of the budget.
+    """
+    remaining = limit - used
+    if item.estimated_tokens <= remaining:
+        return item.estimated_tokens
+    if item.metadata.get("matched_symbols") and remaining >= MIN_EXCERPT_TOKENS:
+        return min(remaining, limit // 2)
+    return 0
+
+
 def _budget(evidence, budget):
     selected = []
     files = set()
-    tokens = chars = 0
+    tokens = 0
+    limit = _token_limit(budget)
     for item in evidence:
-        # Paths are repository-relative and are checked by the caller's root below in _packet.
-        if item.path not in files and len(files) >= budget.max_files:
+        if item.path in files or len(files) >= budget.max_files:
             continue
-        if (
-            item.path not in files
-            and tokens + item.estimated_tokens > budget.max_tokens
-            and selected
-        ):
+        allowance = _allowance(item, tokens, limit)
+        if not allowance:
             continue
-        if item.path not in files:
-            files.add(item.path)
+        files.add(item.path)
         selected.append(item)
-        tokens += item.estimated_tokens
-        chars += item.estimated_tokens * 4
-        if tokens >= budget.max_tokens or chars >= budget.max_characters:
-            break
+        tokens += allowance
     return selected
 
 
-def _packet(task, analysis, plan, evidence, considered, graph_count, root, graph_items, budget):
+def _excerpt(content: str, names, symbols, max_chars: int) -> tuple[str, list[list[int]]]:
+    """Return the source of the named symbols, best match first, within a size limit."""
+    lines = content.splitlines()
+    starts = sorted({symbol.start_line for symbol in symbols})
+    chosen: set[int] = set()
+    used = 0
+    for name in names:
+        for symbol in (item for item in symbols if item.name == name):
+            end = symbol.end_line
+            if end == symbol.start_line:
+                # Pattern-based parsers know only the first line; stop at the next symbol.
+                end = next((start - 1 for start in starts if start > end), len(lines))
+            for number in range(symbol.start_line, min(end, len(lines)) + 1):
+                if number in chosen:
+                    continue
+                # Reserve room for a "[lines a-b]" marker before each new block.
+                cost = len(lines[number - 1]) + 1 + (0 if number - 1 in chosen else 24)
+                if used + cost > max_chars:
+                    break
+                chosen.add(number)
+                used += cost
+    ranges: list[list[int]] = []
+    for number in sorted(chosen):
+        if ranges and ranges[-1][1] == number - 1:
+            ranges[-1][1] = number
+        else:
+            ranges.append([number, number])
+    blocks = [
+        f"[lines {first}-{last}]\n" + "\n".join(lines[first - 1 : last]) for first, last in ranges
+    ]
+    return "\n".join(blocks), ranges
+
+
+def _packet(
+    task, analysis, plan, evidence, considered, graph_count, root, graph_items, budget, symbols=None
+):
     safe = []
     selected_paths = set()
     actual_tokens = 0
+    limit = _token_limit(budget)
     for item in evidence:
         if item.path in selected_paths:
             continue
@@ -273,12 +333,26 @@ def _packet(task, analysis, plan, evidence, considered, graph_count, root, graph
         ):
             continue
         if path.is_file():
-            item.content = path.read_text(encoding="utf-8", errors="replace")
-            item.estimated_tokens = max(1, len(item.content) // 4)
-            if item.path not in selected_paths and len(selected_paths) >= budget.max_files:
+            content = path.read_text(encoding="utf-8", errors="replace")
+            item.estimated_tokens = max(1, len(content) // 4)
+            if len(selected_paths) >= budget.max_files:
                 continue
-            if actual_tokens + item.estimated_tokens > budget.max_tokens:
+            allowance = _allowance(item, actual_tokens, limit)
+            if not allowance:
                 continue
+            if allowance < item.estimated_tokens:
+                content, ranges = _excerpt(
+                    content,
+                    item.metadata["matched_symbols"],
+                    (symbols or {}).get(item.path, []),
+                    allowance * 4,
+                )
+                if not content:
+                    continue
+                item.estimated_tokens = max(1, len(content) // 4)
+                item.metadata = {**item.metadata, "excerpt_lines": ranges}
+                item.reason += "; excerpt, file exceeds the size limit"
+            item.content = content
             safe.append(item)
             selected_paths.add(item.path)
             actual_tokens += item.estimated_tokens
