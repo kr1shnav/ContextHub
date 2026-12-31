@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ..analysis import analyze_task
 from ..graph import CodeGraph, RelationshipType, build_code_graph
-from ..providers import LLMProvider, ProviderError
+from ..providers import LLMProvider
 from ..providers.config import ProviderSettings
 from ..providers.models import GenerationRequest, TaskAnalysis
 from ..providers.prompts import SYSTEM_PROMPT
@@ -103,7 +103,8 @@ class ContextOrchestrator:
                 s for s in data.get("important_symbols", []) if any(e.symbol == s for e in evidence)
             ]
             return data
-        except (ProviderError, ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError, AttributeError):
+            # Unusable advice is optional; a failed request is not and must reach the user.
             return None
 
 

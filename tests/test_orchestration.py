@@ -1,9 +1,11 @@
 from pathlib import Path
 
+import pytest
+
 from context_hub.orchestration import ContextOrchestrator
 from context_hub.orchestration.models import ContextBudget, ContextPlan
 from context_hub.orchestration.orchestrator import _apply_reasoning, _budget, _evidence, _packet
-from context_hub.providers import MockProvider
+from context_hub.providers import MockProvider, ProviderError
 from context_hub.providers.models import TaskAnalysis
 from context_hub.retrieval.models import RetrievalResult
 from context_hub.storage import index_repository
@@ -158,3 +160,29 @@ def test_token_limit_above_the_default_is_honored(tmp_path: Path):
     assert packet.files[0].content == body
     limited = _pack(tmp_path, "report", max_tokens=20000, max_characters=4000)
     assert limited.statistics.estimated_tokens <= 1000
+
+
+@pytest.mark.parametrize("second_reply", [ProviderError("rate limited"), "not json", "[]"])
+def test_failed_selection_request_is_reported_but_unusable_advice_is_ignored(
+    tmp_path: Path, second_reply
+):
+    (tmp_path / "report.py").write_text("def report():\n    pass\n")
+    index_repository(tmp_path)
+
+    class SecondReply(MockProvider):
+        calls = 0
+
+        def generate(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                return super().generate(request)
+            if isinstance(second_reply, Exception):
+                raise second_reply
+            return super().generate(request).model_copy(update={"text": second_reply})
+
+    orchestrator = ContextOrchestrator(tmp_path, SecondReply())
+    if isinstance(second_reply, Exception):
+        with pytest.raises(ProviderError, match="rate limited"):
+            orchestrator.build("report")
+    else:
+        assert orchestrator.build("report").files[0].path == "report.py"
