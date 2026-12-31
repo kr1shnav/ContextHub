@@ -7,7 +7,7 @@ from typing import Any
 
 from .graph import build_code_graph
 from .orchestration import ContextBudget, ContextOrchestrator
-from .providers import MockProvider
+from .providers import MissingAPIKeyError, MockProvider, ProviderError, get_provider
 from .retrieval import RetrievalEngine, RetrievalQuery
 from .scanner import scan_repository
 
@@ -251,9 +251,13 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
 
     @server.tool()
     def build_context_packet(
-        task: str, max_files: int = 10, max_tokens: int = 6000
+        task: str, max_files: int = 10, max_tokens: int = 6000, local_only: bool = False
     ) -> dict[str, object]:
-        """Assemble bounded repository context for a coding task, locally."""
+        """Assemble bounded repository context for a coding task.
+
+        Uses NVIDIA to refine the selection. Set local_only to true to run without an
+        API key or network request.
+        """
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task must be a non-empty string")
         if (
@@ -268,13 +272,28 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             or not 100 <= max_tokens <= 100000
         ):
             raise ValueError("max_tokens must be an integer between 100 and 100000")
+        if not isinstance(local_only, bool):
+            raise ValueError("local_only must be true or false")
         _index_path(repository_root)
         try:
+            provider = MockProvider() if local_only else get_provider()
             packet = ContextOrchestrator(
                 repository_root,
-                MockProvider(),
+                provider,
                 budget=ContextBudget(max_files=max_files, max_tokens=max_tokens),
             ).build(task)
+        except MissingAPIKeyError as exc:
+            _safe_failure("build_context_packet", exc)
+            raise RuntimeError(
+                "NVIDIA API key is not configured. Set NVIDIA_API_KEY in the environment that "
+                "starts the MCP server, or call this tool with local_only set to true"
+            ) from exc
+        except ProviderError as exc:
+            _safe_failure("build_context_packet", exc)
+            raise RuntimeError(
+                "NVIDIA request failed. Run `ctx provider status` to check the settings, or call "
+                "this tool with local_only set to true"
+            ) from exc
         except (OSError, RuntimeError) as exc:
             _safe_failure("build_context_packet", exc)
             raise RuntimeError(

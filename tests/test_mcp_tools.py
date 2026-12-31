@@ -3,7 +3,10 @@ from pathlib import Path
 import pytest
 
 from context_hub.mcp_server import register_tools
+from context_hub.orchestration import ContextOrchestrator
 from context_hub.orchestration.models import ContextStatistics
+from context_hub.providers import MockProvider, NVIDIAProvider, ProviderError
+from context_hub.storage import index_repository
 
 
 class FakeServer:
@@ -124,8 +127,10 @@ def test_build_context_packet_returns_bounded_structured_evidence(tmp_path, monk
             return Packet()
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", FakeOrchestrator)
-    response = server.tools["build_context_packet"]("explain run", max_files=2, max_tokens=300)
-    assert response["selected_paths"] == ["app.py"]
+    response = server.tools["build_context_packet"](
+        "explain run", max_files=2, max_tokens=300, local_only=True
+    )
+    assert response["selected_paths"][0] == "app.py"
     assert response["selected_symbols"] == ["run"]
     assert response["statistics"]["estimated_tokens"] == 12
     assert calls["provider"].hosted is False
@@ -150,6 +155,45 @@ def test_build_context_packet_validates_arguments(tmp_path, argument, value):
         server.tools["build_context_packet"](**kwargs)
 
 
+def test_build_context_packet_uses_nvidia_by_default(tmp_path, monkeypatch):
+    (tmp_path / "app.py").write_text("def run(): pass\n", encoding="utf-8")
+    index_repository(tmp_path)
+    tool = make_server(tmp_path).tools["build_context_packet"]
+    providers = []
+
+    class Orchestrator(ContextOrchestrator):
+        def __init__(self, root, provider, **kwargs):
+            providers.append(provider)
+            super().__init__(root, MockProvider(), **kwargs)
+
+    monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", Orchestrator)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
+    assert tool("explain run")["selected_paths"][0] == "app.py"
+    assert isinstance(providers[0], NVIDIAProvider)
+
+
+def test_build_context_packet_explains_a_missing_key(tmp_path):
+    (tmp_path / "app.py").write_text("def run(): pass\n", encoding="utf-8")
+    index_repository(tmp_path)
+    tool = make_server(tmp_path).tools["build_context_packet"]
+    with pytest.raises(RuntimeError, match="NVIDIA_API_KEY.*local_only"):
+        tool("explain run")
+    assert tool("explain run", local_only=True)["selected_paths"][0] == "app.py"
+
+
+def test_build_context_packet_reports_provider_failure_safely(tmp_path, monkeypatch, caplog):
+    index_repository(tmp_path)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
+
+    def fail(self, request):
+        raise ProviderError("token=super-secret")
+
+    monkeypatch.setattr(NVIDIAProvider, "generate", fail)
+    with pytest.raises(RuntimeError, match="NVIDIA request failed") as error:
+        make_server(tmp_path).tools["build_context_packet"]("explain run")
+    assert "super-secret" not in str(error.value) + caplog.text
+
+
 def test_build_context_packet_reports_orchestration_failure(tmp_path, monkeypatch):
     server = make_server(tmp_path)
     index = tmp_path / ".context-hub"
@@ -165,4 +209,4 @@ def test_build_context_packet_reports_orchestration_failure(tmp_path, monkeypatc
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", BrokenOrchestrator)
     with pytest.raises(RuntimeError, match="Context packet could not be built"):
-        server.tools["build_context_packet"]("explain run")
+        server.tools["build_context_packet"]("explain run", local_only=True)

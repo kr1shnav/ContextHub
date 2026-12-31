@@ -17,8 +17,13 @@ ctx mcp serve
 
 From a Context Hub development checkout, use `uv run ctx mcp serve` instead.
 
-All four tools run locally. They need no API key and never contact a hosted model,
-even when the optional NVIDIA provider is configured.
+`search_context`, `inspect_file` and `get_dependencies` always run locally.
+
+`build_context_packet` uses NVIDIA by default. Set `NVIDIA_API_KEY` in the environment
+that starts your MCP client; some clients pass only the variables listed in their own
+server settings. To run it without a key or a network request, call it with
+`"local_only": true`. If the key is missing, the tool returns an error that says so.
+See the [provider guide](providers.md) for what is sent.
 
 ## Security boundaries
 
@@ -103,6 +108,7 @@ tools. A practical repository workflow is:
 4. Call `build_context_packet` with the actual coding task and conservative
    budgets, such as
    `{"task":"add provider configuration tests","max_files":5,"max_tokens":3000}`.
+   Add `"local_only":true` to skip NVIDIA.
 5. Use the returned selected paths, symbols, evidence, and statistics to plan
    the change. The packet is bounded by the requested file/token budgets and
    is assembled by Context Hub’s existing orchestrator.
@@ -114,6 +120,8 @@ the inspection and dependency tools scan the repository directly.
 
 ## Troubleshooting
 
+- If `build_context_packet` reports a missing API key, set `NVIDIA_API_KEY` for the
+  server and restart it, or pass `"local_only": true`.
 - If the server will not start, check that `ctx --help` works, then run `ctx mcp serve`
   from the target repository.
 - If search or packet building reports an unavailable index, run `ctx init .`

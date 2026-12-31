@@ -71,7 +71,9 @@ def test_mcp_packets_are_local(project):
         def tool(self):
             return lambda function: self.tools.setdefault(function.__name__, function)
 
-    packet = register_tools(Server(), project).tools["build_context_packet"]("explain queue")
+    packet = register_tools(Server(), project).tools["build_context_packet"](
+        "explain queue", local_only=True
+    )
     assert packet["selected_paths"] == ["queue.py"]
 
 

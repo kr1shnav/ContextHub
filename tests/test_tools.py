@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from context_hub.providers import MockProvider
 from context_hub.storage import index_repository
 from context_hub.tools import ToolExecutor
 
@@ -63,9 +64,17 @@ def test_output_and_call_limits_are_bounded(tmp_path):
 
 
 def test_packet_tool_receives_its_token_budget(tmp_path):
-    tool = executor(tmp_path)
+    tool = executor(tmp_path, provider=MockProvider())
     index_repository(tmp_path)
     result = tool.execute(
         {"name": "build_context_packet", "arguments": {"task": "app", "max_tokens": 500}}
     )
     assert result.status == "success", result.error
+
+
+def test_packet_tool_uses_nvidia_by_default_and_explains_a_missing_key(tmp_path):
+    tool = executor(tmp_path)
+    index_repository(tmp_path)
+    result = tool.execute({"name": "build_context_packet", "arguments": {"task": "app"}})
+    assert result.status == "failure"
+    assert "NVIDIA_API_KEY" in result.error

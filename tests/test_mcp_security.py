@@ -114,7 +114,7 @@ def test_packet_serializer_redacts_secrets_and_recomputes_statistics(tmp_path: P
             return Packet()
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", Orchestrator)
-    response = server.tools["build_context_packet"]("task")
+    response = server.tools["build_context_packet"]("task", local_only=True)
     content = response["files"][0]["content"]
     assert "super-secret" not in content and "abc123" not in content
     assert response["statistics"]["files_selected"] == 1
@@ -132,7 +132,7 @@ def test_packet_error_is_safe_and_does_not_log_secret(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", fail)
     with pytest.raises(RuntimeError, match="Context packet could not be built") as error:
-        server.tools["build_context_packet"]("task")
+        server.tools["build_context_packet"]("task", local_only=True)
     assert "super-secret" not in str(error.value)
     assert "super-secret" not in caplog.text
 
@@ -152,4 +152,4 @@ def test_malformed_packet_response_is_safe_error(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", BrokenOrchestrator)
     with pytest.raises(RuntimeError, match="malformed data"):
-        server.tools["build_context_packet"]("task")
+        server.tools["build_context_packet"]("task", local_only=True)
