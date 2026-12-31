@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from context_hub.analysis import analyze_task
 from context_hub.cli import app
 from context_hub.orchestration import ContextBudget, ContextOrchestrator
-from context_hub.providers import NebiusProvider, NVIDIAProvider, ProviderError, get_provider
+from context_hub.providers import NVIDIAProvider, ProviderError, get_provider
 from context_hub.providers.config import ProviderSettings
 from context_hub.providers.models import GenerationRequest, GenerationResponse
 
@@ -29,14 +29,14 @@ def test_nvidia_provider_uses_catalog_endpoint_and_bearer_key():
         return httpx.Response(
             200,
             json={
-                "model": "nvidia/nemotron-3-super-120b-a12b",
+                "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
                 "choices": [{"message": {"content": "{}"}}],
             },
         )
 
     settings = ProviderSettings(
         provider="nvidia",
-        model="nvidia/nemotron-3-super-120b-a12b",
+        model="nvidia/nemotron-3.5-super-vl-120b-a12b",
         api_key="test-key",
         base_url="https://integrate.api.nvidia.com/v1",
     )
@@ -48,7 +48,7 @@ def test_nvidia_provider_uses_catalog_endpoint_and_bearer_key():
     assert seen["auth"] == "Bearer test-key"
     assert "test-key" not in seen["model"]
     body = json.loads(seen["model"])
-    assert body["model"] == "nvidia/nemotron-3-super-120b-a12b"
+    assert body["model"] == "nvidia/nemotron-3.5-super-vl-120b-a12b"
     assert body["response_format"] == {"type": "json_object"}
     assert body["reasoning_effort"] == "none"
 
@@ -121,7 +121,7 @@ def test_nvidia_account_entitlement_error_is_actionable():
     )
     with pytest.raises(ProviderError, match="account-scoped 404") as error:
         provider.generate(request())
-    assert "nvidia/nemotron-3-super-120b-a12b" in str(error.value)
+    assert "nvidia/nemotron-3.5-super-vl-120b-a12b" in str(error.value)
     assert "account-id" not in str(error.value)
     assert "function-id" not in str(error.value)
     assert "test-key" not in str(error.value)
@@ -324,7 +324,6 @@ def test_provider_settings_load_selected_nvidia_values(monkeypatch):
     monkeypatch.setenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
     monkeypatch.setenv("NVIDIA_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     monkeypatch.setenv("NVIDIA_REASONING_EFFORT", "low")
-    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-must-not-be-used")
     settings = ProviderSettings.from_env()
     assert settings.provider == "nvidia"
     assert settings.api_key == "nvidia-test-key"
@@ -334,30 +333,58 @@ def test_provider_settings_load_selected_nvidia_values(monkeypatch):
     assert isinstance(get_provider(settings), NVIDIAProvider)
 
 
-def test_nebius_selection_remains_explicit(monkeypatch):
-    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nebius")
-    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-test-key")
-    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-must-not-be-used")
+def test_api_key_alone_never_selects_a_hosted_provider(monkeypatch):
+    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
     settings = ProviderSettings.from_env()
-    assert settings.provider == "nebius"
-    assert isinstance(get_provider(settings), NebiusProvider)
+    assert settings.provider is None
+    assert settings.api_key is None
+    with pytest.raises(ProviderError, match="CONTEXT_HUB_PROVIDER=nvidia"):
+        get_provider(settings)
 
 
-def test_nebius_openai_compatible_success_remains_supported():
-    settings = ProviderSettings(
-        provider="nebius", api_key="test-key", base_url="https://example.test/v1"
-    )
-    provider = NebiusProvider(
-        settings,
-        httpx.Client(
-            transport=httpx.MockTransport(
-                lambda request: httpx.Response(
-                    200, json={"model": "test-model", "choices": [{"message": {"content": "{}"}}]}
-                )
-            )
-        ),
-    )
-    assert provider.generate(request()).text == "{}"
+def test_unsupported_provider_is_rejected(monkeypatch):
+    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "other")
+    with pytest.raises(ProviderError, match="Unsupported provider: other"):
+        get_provider()
+    result = CliRunner().invoke(app, ["provider", "status"])
+    assert result.exit_code == 1
+    assert "Unsupported provider: other" in result.stdout
+
+
+def test_invalid_provider_settings_do_not_echo_values(monkeypatch):
+    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
+    monkeypatch.setenv("NVIDIA_BASE_URL", "https://user:hunter2@example.test/v1")
+    result = CliRunner().invoke(app, ["provider", "status"])
+    assert result.exit_code == 1
+    assert "base_url" in result.stdout
+    assert "hunter2" not in result.output
+
+
+def test_provider_status_reports_local_only_by_default(monkeypatch):
+    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
+    result = CliRunner().invoke(app, ["provider", "status"])
+    assert result.exit_code == 0
+    assert "none (local only)" in result.stdout
+
+
+@pytest.mark.parametrize("command", [["agent-plan"], ["agent", "propose"]])
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [(None, "CONTEXT_HUB_PROVIDER=nvidia"), ("nvidia", "NVIDIA API key is not configured")],
+)
+def test_agent_commands_explain_how_to_configure_nvidia(
+    monkeypatch, tmp_path, command, provider, expected
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
+    if provider:
+        monkeypatch.setenv("CONTEXT_HUB_PROVIDER", provider)
+    result = CliRunner().invoke(app, [*command, "Add tests"])
+    assert result.exit_code == 1
+    assert expected in " ".join(result.stdout.split())
+    assert "Traceback" not in result.output
 
 
 def test_provider_status_uses_selected_provider_without_network(monkeypatch):
@@ -375,11 +402,9 @@ def test_provider_status_uses_selected_provider_without_network(monkeypatch):
 def test_analyze_explicit_nvidia_missing_key_does_not_fall_back(monkeypatch):
     monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    monkeypatch.setenv("NEBIUS_API_KEY", "nebius-must-not-be-used")
     result = CliRunner().invoke(app, ["analyze", "Explain the architecture"])
     assert result.exit_code == 1
     assert "NVIDIA API key is not configured" in result.stdout
-    assert "NEBIUS" not in result.stdout
 
 
 def test_task_analysis_accepts_fenced_and_surrounded_json(tmp_path: Path):

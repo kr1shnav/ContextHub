@@ -21,7 +21,7 @@ from .packet_evaluation import evaluate_packets, render_packet_summary
 from .performance import render_performance_summary, run_performance_benchmark, validate_repeats
 from .project import init_project, project_status
 from .proposals import ChangeProposal, ProposalGenerator, ProposalLimits, ProposedFileDiff
-from .providers import MockProvider, get_provider
+from .providers import MockProvider, ProviderError, get_provider
 from .providers.config import ProviderSettings
 from .retrieval import RetrievalEngine, RetrievalQuery
 from .scanner import scan_repository
@@ -30,7 +30,7 @@ from .unified_evaluation import SUITES, render_unified_summary, run_unified_eval
 from .validation import CheckKind, ProposalValidator, ValidationCheck, ValidationRequest
 
 app = typer.Typer(name="ctx", help="Context orchestration infrastructure for coding agents.")
-provider_app = typer.Typer(name="provider", help="Provider configuration commands.")
+provider_app = typer.Typer(name="provider", help="Optional hosted-provider configuration.")
 mcp_app = typer.Typer(name="mcp", help="Model Context Protocol server commands.")
 agent_app = typer.Typer(name="agent", help="Read-only agent planning and proposal commands.")
 eval_app = typer.Typer(name="eval", help="Deterministic benchmark evaluation commands.")
@@ -541,8 +541,19 @@ def eval_all(
 
 @provider_app.command("status")
 def provider_status() -> None:
-    """Show local provider configuration without making a network request."""
-    settings = ProviderSettings.from_env()
+    """Show optional hosted-provider settings without making a network request."""
+    try:
+        settings = ProviderSettings.from_env()
+        if settings.provider is None:
+            console.print("Provider: none (local only)")
+            console.print("Hosted models are optional. To enable NVIDIA, set:")
+            console.print("  CONTEXT_HUB_PROVIDER=nvidia")
+            console.print("  NVIDIA_API_KEY=<your key>")
+            return
+        get_provider(settings)
+    except ProviderError as exc:
+        console.print(str(exc), style="red", markup=False)
+        raise typer.Exit(code=1) from exc
     console.print(f"Provider: {settings.provider.title()}")
     console.print(f"Model: {settings.model}")
     console.print(f"API key: {'configured' if settings.api_key else 'missing'}")

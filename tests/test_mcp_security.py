@@ -99,7 +99,7 @@ def test_packet_serializer_redacts_secrets_and_recomputes_statistics(tmp_path: P
             0,
             99,
             {},
-            "NEBIUS_API_KEY='super-secret'\nAuthorization: Bearer abc123",
+            "NVIDIA_API_KEY='super-secret'\nAuthorization: Bearer abc123",
         )
 
     class Packet:
