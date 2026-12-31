@@ -8,7 +8,7 @@ are in `agent_benchmark_v1.json`. Validate the retrieval dataset with
 Available commands:
 
 ```bash
-uv run ctx eval retrieval --k 1 3 5 --json --output retrieval.json
+uv run ctx eval retrieval --k 1 --k 3 --k 5 --json --output retrieval.json
 uv run ctx eval packets --max-files 10 --max-tokens 6000 --json --output packets.json
 uv run ctx eval performance --repeats 3 --warmups 1 --json --output performance.json
 uv run ctx eval agent --json --output agent.json
@@ -27,5 +27,5 @@ save/load a schema-validated baseline with opt-in gates.
 Metrics are implementation measurements, not semantic correctness proofs.
 Tokens are estimates, latency is environment-dependent, model-backed judgments
 are not ground truth, and human review remains required. Missing indexes,
-invalid data, unavailable providers, and failed packet builds are reported as
+invalid data, and failed packet builds are reported as
 blocked or failed rather than converted into zero scores.

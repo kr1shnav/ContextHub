@@ -3,9 +3,13 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 dist/
 build/
 .context-hub/*.db
 .context-hub/*.sqlite
 .context-hub/*.sqlite3
+ContextHub/
 

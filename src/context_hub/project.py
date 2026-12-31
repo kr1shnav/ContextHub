@@ -15,7 +15,9 @@ def git_root(path: Path) -> Path | None:
     try:
         result = subprocess.run(
             ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-            capture_output=True, text=True, check=True,
+            capture_output=True,
+            text=True,
+            check=True,
         )
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -34,8 +36,7 @@ def init_project(root: Path) -> tuple[Path, bool]:
         "git_root": str(repository_root) if repository_root else None,
         "initialized_at": datetime.now(timezone.utc).isoformat(),
     }
-    (directory / METADATA_FILE).write_text(json.dumps(data,
-                                                      indent=2) + "\n", encoding="utf-8")
+    (directory / METADATA_FILE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return directory, repository_root is not None
 
 

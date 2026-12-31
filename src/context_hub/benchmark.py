@@ -1,4 +1,5 @@
 """Reproducible retrieval benchmark dataset and validation helpers."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -80,4 +81,9 @@ def verify_expected_evidence(dataset: BenchmarkDataset, root: Path) -> list[str]
 
 
 def summarize(dataset: BenchmarkDataset) -> dict[str, int | str]:
-    return {"name": dataset.name, "version": dataset.version, "tasks": len(dataset.tasks), "ambiguous": sum(task.ambiguous for task in dataset.tasks)}
+    return {
+        "name": dataset.name,
+        "version": dataset.version,
+        "tasks": len(dataset.tasks),
+        "ambiguous": sum(task.ambiguous for task in dataset.tasks),
+    }

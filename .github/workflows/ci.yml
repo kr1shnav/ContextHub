@@ -32,7 +32,26 @@ jobs:
       - name: Install locked project
         run: uv sync --locked
       - name: Run tests
-        run: uv run --locked --with pytest==8.3.5 pytest
+        run: uv run --locked pytest
+
+
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.8.22"
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - name: Install locked project
+        run: uv sync --locked
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
 
 
   package:

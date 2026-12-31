@@ -30,13 +30,26 @@ paths, symbols, scores, signals, reasons, and estimated tokens.
 
 ## Context packet assembly
 
-`ContextOrchestrator.build(task)` combines provider task analysis, indexed
-retrieval, repository scanning, graph expansion, evidence prioritization, and
-budgeting. The final `ContextPacket` contains only safe files that fit the
+`ContextOrchestrator.build(task)` combines task analysis, indexed retrieval,
+repository scanning, graph expansion, evidence prioritization, and budgeting. The final `ContextPacket` contains only safe files that fit the
 configured `ContextBudget`; its `ContextStatistics` reports selected files and
 estimated tokens. `context_plan.candidate_paths` are candidates, not delivered
-evidence. `ctx pack --no-llm` uses `MockProvider`; normal packet analysis uses
-the configured provider.
+evidence.
+
+`RetrievalEngine.rank_files` scores each file once, by the task words that its path,
+symbols and imports cover. Words found in few files count more. Test files count half
+unless the task mentions tests. A file reached through the import graph gets half the
+score of the file that led to it for each step, so it ranks below that file.
+
+A file that does not fit the remaining budget is included as an excerpt of its matching
+symbols, using at most half of the budget. `metadata.excerpt_lines` lists the lines.
+
+`ctx pack` and MCP `build_context_packet` make two NVIDIA requests: one to analyze the
+task and one to prioritize the evidence. With `--no-llm` or `local_only`, the offline
+`MockProvider` takes their place and selection relies on ranking and the import graph.
+
+`ctx analyze` calls `analyze_task()` with NVIDIA. With `--no-llm` it calls
+`analyze_locally()`, which summarizes index matches without a model.
 
 ## MCP boundary
 
@@ -49,8 +62,8 @@ transport is stdio.
 
 ## Agent harness
 
-`AgentHarness` is planning-only. It builds a packet, asks the configured
-provider for validated `AgentModelResult` or `RepositoryPlan` data, bounds
+`AgentHarness` is planning-only. It builds a packet, asks NVIDIA
+for validated `AgentModelResult` or `RepositoryPlan` data, bounds
 iterations, and returns `AgentOutcome`/`RepositoryPlan`. `ToolExecutor` exposes
 only bounded read-only search, inspect, dependency, and packet tools. It cannot
 run arbitrary shell commands or write files.

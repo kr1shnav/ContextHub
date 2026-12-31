@@ -1,5 +1,5 @@
-from pathlib import Path
 import shutil
+from pathlib import Path
 
 from typer.testing import CliRunner
 
@@ -9,11 +9,12 @@ from context_hub.providers import MockProvider
 from context_hub.retrieval import RetrievalEngine, RetrievalQuery
 from context_hub.storage import index_repository
 
-
 FIXTURE = Path(__file__).parents[1] / "examples" / "demo-repository"
 
 
-def test_offline_demo_workflow_is_isolated_and_returns_expected_evidence(tmp_path: Path, monkeypatch):
+def test_offline_demo_workflow_is_isolated_and_returns_expected_evidence(
+    tmp_path: Path, monkeypatch
+):
     shutil.copytree(FIXTURE, tmp_path, dirs_exist_ok=True)
     monkeypatch.chdir(tmp_path)
 

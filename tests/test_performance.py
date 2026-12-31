@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from context_hub.performance import TimedOperation, _copy_repository, percentile, timing_stats, validate_repeats
+from context_hub.performance import (
+    TimedOperation,
+    _copy_repository,
+    percentile,
+    timing_stats,
+    validate_repeats,
+)
 
 
 def test_percentile_uses_nearest_rank_for_small_samples():
@@ -14,15 +20,20 @@ def test_percentile_uses_nearest_rank_for_small_samples():
 
 def test_repeat_validation():
     assert validate_repeats(3, 1) == (3, 1)
-    with pytest.raises(ValueError): validate_repeats(0, 0)
-    with pytest.raises(ValueError): validate_repeats(101, 0)
-    with pytest.raises(ValueError): validate_repeats(1, 21)
+    with pytest.raises(ValueError):
+        validate_repeats(0, 0)
+    with pytest.raises(ValueError):
+        validate_repeats(101, 0)
+    with pytest.raises(ValueError):
+        validate_repeats(1, 21)
 
 
 def test_empty_and_failure_timing_inputs_are_safe():
     assert percentile([], 95) is None
     assert timing_stats([0.1, 0.3]).median_seconds == pytest.approx(0.2)
-    operation = TimedOperation(operation="search", stats=timing_stats([]), failures=["RuntimeError: unavailable"])
+    operation = TimedOperation(
+        operation="search", stats=timing_stats([]), failures=["RuntimeError: unavailable"]
+    )
     assert operation.failures
 
 

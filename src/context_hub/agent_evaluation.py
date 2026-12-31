@@ -1,4 +1,5 @@
 """Offline structural evaluation for agent plans, proposals, and validation reports."""
+
 from __future__ import annotations
 
 import platform
@@ -9,9 +10,8 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from .agent_harness import RepositoryPlan
-from .benchmark import verify_expected_evidence
 from .proposals import ChangeProposal, ProposalLimits
-from .validation import ValidationReport, ValidationStatus, ProposalValidator
+from .validation import ProposalValidator, ValidationReport, ValidationStatus
 
 
 class AgentTaskCase(BaseModel):
@@ -88,7 +88,13 @@ class AgentEvaluationReport(BaseModel):
 
 def _repo_symbols(root: Path) -> set[str]:
     from .scanner import scan_repository
-    return {symbol.name for item in scan_repository(root).files if item.parsed for symbol in item.parsed.symbols}
+
+    return {
+        symbol.name
+        for item in scan_repository(root).files
+        if item.parsed
+        for symbol in item.parsed.symbols
+    }
 
 
 def _plan_checks(case: AgentTaskCase, plan: RepositoryPlan, root: Path) -> AgentCaseResult:
@@ -97,88 +103,175 @@ def _plan_checks(case: AgentTaskCase, plan: RepositoryPlan, root: Path) -> Agent
     actual_files = {path for path in referenced if (root / path).is_file()}
     unsupported = sorted(referenced - actual_files)
     symbols = _repo_symbols(root)
-    unsupported += [f"symbol:{symbol}" for symbol in sorted(set(plan.evidence_symbols) | {symbol for step in plan.steps for symbol in step.symbols}) if symbol not in symbols]
+    unsupported += [
+        f"symbol:{symbol}"
+        for symbol in sorted(
+            set(plan.evidence_symbols) | {symbol for step in plan.steps for symbol in step.symbols}
+        )
+        if symbol not in symbols
+    ]
     covered = len(expected & set(plan.evidence_files))
     dependencies_valid = True
     ids = {step.id for step in plan.steps}
-    if len(ids) != len(plan.steps) or any(dep not in ids or dep == step.id for step in plan.steps for dep in step.depends_on):
+    if len(ids) != len(plan.steps) or any(
+        dep not in ids or dep == step.id for step in plan.steps for dep in step.depends_on
+    ):
         dependencies_valid = False
     failures = []
-    if not covered == len(expected): failures.append("required expected evidence is incomplete")
-    if unsupported: failures.append("plan contains unsupported repository claims")
-    if not dependencies_valid: failures.append("step dependency structure is invalid")
-    if case.require_risks and not plan.risks: failures.append("risks are required for this task")
-    if case.require_validation_recommendations and not plan.validation_commands: failures.append("validation recommendations are required for this task")
+    if not covered == len(expected):
+        failures.append("required expected evidence is incomplete")
+    if unsupported:
+        failures.append("plan contains unsupported repository claims")
+    if not dependencies_valid:
+        failures.append("step dependency structure is invalid")
+    if case.require_risks and not plan.risks:
+        failures.append("risks are required for this task")
+    if case.require_validation_recommendations and not plan.validation_commands:
+        failures.append("validation recommendations are required for this task")
     checks = [covered == len(expected), not bool(unsupported), dependencies_valid]
-    if case.require_risks: checks.append(bool(plan.risks))
-    if case.require_validation_recommendations: checks.append(bool(plan.validation_commands))
+    if case.require_risks:
+        checks.append(bool(plan.risks))
+    if case.require_validation_recommendations:
+        checks.append(bool(plan.validation_commands))
     score = sum(checks) / len(checks)
-    return AgentCaseResult(id=case.id, kind=case.kind, status="evaluated", objective_checks=case.objective_checks, plan_score=score,
-        evidence_coverage=covered / len(expected), relevant_file_coverage=len(actual_files & expected) / len(expected),
-        dependency_structure_valid=dependencies_valid, unsupported_claims=unsupported, failures=failures)
+    return AgentCaseResult(
+        id=case.id,
+        kind=case.kind,
+        status="evaluated",
+        objective_checks=case.objective_checks,
+        plan_score=score,
+        evidence_coverage=covered / len(expected),
+        relevant_file_coverage=len(actual_files & expected) / len(expected),
+        dependency_structure_valid=dependencies_valid,
+        unsupported_claims=unsupported,
+        failures=failures,
+    )
 
 
 def _proposal_checks(case: AgentTaskCase, proposal: ChangeProposal, root: Path) -> AgentCaseResult:
     failures: list[str] = []
     try:
         report = ProposalValidator(root, limits=ProposalLimits()).validate(proposal)
-        if report.status == ValidationStatus.FAILED: failures.append("proposal failed static validation")
+        if report.status == ValidationStatus.FAILED:
+            failures.append("proposal failed static validation")
     except Exception as exc:
         failures.append(f"proposal validation error: {type(exc).__name__}: {exc}")
     paths = {item.path for item in proposal.files}
     expected = set(case.expected_files)
     covered = len(paths & expected)
-    if not expected <= paths: failures.append("required expected change paths are missing")
-    if case.require_risks and not proposal.risks: failures.append("risks are required for this task")
-    if case.require_validation_recommendations and not proposal.validation_recommendations: failures.append("validation recommendations are required for this task")
+    if not expected <= paths:
+        failures.append("required expected change paths are missing")
+    if case.require_risks and not proposal.risks:
+        failures.append("risks are required for this task")
+    if case.require_validation_recommendations and not proposal.validation_recommendations:
+        failures.append("validation recommendations are required for this task")
     score = 1.0 if not failures else 0.5 * covered / len(expected)
-    return AgentCaseResult(id=case.id, kind=case.kind, status="evaluated", objective_checks=case.objective_checks, proposal_score=score, relevant_file_coverage=covered / len(expected), failures=failures)
+    return AgentCaseResult(
+        id=case.id,
+        kind=case.kind,
+        status="evaluated",
+        objective_checks=case.objective_checks,
+        proposal_score=score,
+        relevant_file_coverage=covered / len(expected),
+        failures=failures,
+    )
 
 
 def _validation_counts(report: ValidationReport) -> ValidationCounts:
     counts = ValidationCounts()
     for check in report.checks:
-        if check.status == ValidationStatus.PASSED: counts.passed += 1
-        elif check.status == ValidationStatus.FAILED: counts.failed += 1
-        elif check.status == ValidationStatus.NOT_RUN: counts.skipped += 1
-        else: counts.blocked += 1
+        if check.status == ValidationStatus.PASSED:
+            counts.passed += 1
+        elif check.status == ValidationStatus.FAILED:
+            counts.failed += 1
+        elif check.status == ValidationStatus.NOT_RUN:
+            counts.skipped += 1
+        else:
+            counts.blocked += 1
     return counts
 
 
-def evaluate_agent_dataset(dataset: AgentTaskDataset, root: Path, *, artifacts: dict[str, dict[str, object]] | None = None) -> AgentEvaluationReport:
+def evaluate_agent_dataset(
+    dataset: AgentTaskDataset, root: Path, *, artifacts: dict[str, dict[str, object]] | None = None
+) -> AgentEvaluationReport:
     artifacts = artifacts or {}
     cases: list[AgentCaseResult] = []
     for case in dataset.tasks:
         artifact = artifacts.get(case.id)
         if not artifact:
-            cases.append(AgentCaseResult(id=case.id, kind=case.kind, status="not_provided", objective_checks=case.objective_checks, failures=["no plan/proposal/validation artifact supplied"]))
+            cases.append(
+                AgentCaseResult(
+                    id=case.id,
+                    kind=case.kind,
+                    status="not_provided",
+                    objective_checks=case.objective_checks,
+                    failures=["no plan/proposal/validation artifact supplied"],
+                )
+            )
             continue
         try:
             result: AgentCaseResult | None = None
             if artifact.get("plan") is not None:
                 result = _plan_checks(case, RepositoryPlan.model_validate(artifact["plan"]), root)
             if artifact.get("proposal") is not None:
-                result = _proposal_checks(case, ChangeProposal.model_validate(artifact["proposal"]), root)
+                result = _proposal_checks(
+                    case, ChangeProposal.model_validate(artifact["proposal"]), root
+                )
             if result is None:
-                result = AgentCaseResult(id=case.id, kind=case.kind, status="evaluated", objective_checks=case.objective_checks, failures=["artifact has no plan or proposal"])
+                result = AgentCaseResult(
+                    id=case.id,
+                    kind=case.kind,
+                    status="evaluated",
+                    objective_checks=case.objective_checks,
+                    failures=["artifact has no plan or proposal"],
+                )
             if artifact.get("validation") is not None:
-                result.validation = _validation_counts(ValidationReport.model_validate(artifact["validation"]))
+                result.validation = _validation_counts(
+                    ValidationReport.model_validate(artifact["validation"])
+                )
             cases.append(result)
         except Exception as exc:
-            cases.append(AgentCaseResult(id=case.id, kind=case.kind, status="failed", objective_checks=case.objective_checks, failures=[f"{type(exc).__name__}: {exc}"]))
+            cases.append(
+                AgentCaseResult(
+                    id=case.id,
+                    kind=case.kind,
+                    status="failed",
+                    objective_checks=case.objective_checks,
+                    failures=[f"{type(exc).__name__}: {exc}"],
+                )
+            )
     evaluated = [case for case in cases if case.status == "evaluated"]
+
     def average(field: str) -> float | None:
         values = [getattr(case, field) for case in evaluated if getattr(case, field) is not None]
         return sum(values) / len(values) if values else None
-    aggregate = {"evaluated_cases": len(evaluated), "not_provided_cases": sum(case.status == "not_provided" for case in cases), "failed_cases": sum(case.status == "failed" for case in cases),
-                 "average_plan_score": average("plan_score"), "average_proposal_score": average("proposal_score"), "average_evidence_coverage": average("evidence_coverage"), "average_relevant_file_coverage": average("relevant_file_coverage")}
-    return AgentEvaluationReport(dataset_version=dataset.version, dataset_name=dataset.name, configuration={"offline": True, "artifacts_supplied": len(artifacts)},
-        environment={"python": sys.version.split()[0], "platform": platform.platform()}, aggregate=aggregate, cases=cases)
+
+    aggregate = {
+        "evaluated_cases": len(evaluated),
+        "not_provided_cases": sum(case.status == "not_provided" for case in cases),
+        "failed_cases": sum(case.status == "failed" for case in cases),
+        "average_plan_score": average("plan_score"),
+        "average_proposal_score": average("proposal_score"),
+        "average_evidence_coverage": average("evidence_coverage"),
+        "average_relevant_file_coverage": average("relevant_file_coverage"),
+    }
+    return AgentEvaluationReport(
+        dataset_version=dataset.version,
+        dataset_name=dataset.name,
+        configuration={"offline": True, "artifacts_supplied": len(artifacts)},
+        environment={"python": sys.version.split()[0], "platform": platform.platform()},
+        aggregate=aggregate,
+        cases=cases,
+    )
 
 
 def render_agent_summary(report: AgentEvaluationReport) -> str:
     a = report.aggregate
-    return "\n".join([f"Agent evaluation — dataset {report.dataset_version} ({a['evaluated_cases']}/{len(report.cases)} evaluated)",
-        f"Plan score: {a['average_plan_score']} | Proposal score: {a['average_proposal_score']}",
-        f"Evidence coverage: {a['average_evidence_coverage']} | Relevant-file coverage: {a['average_relevant_file_coverage']}",
-        f"Not provided: {a['not_provided_cases']} | Failed: {a['failed_cases']}"])
+    return "\n".join(
+        [
+            f"Agent evaluation — dataset {report.dataset_version} ({a['evaluated_cases']}/{len(report.cases)} evaluated)",
+            f"Plan score: {a['average_plan_score']} | Proposal score: {a['average_proposal_score']}",
+            f"Evidence coverage: {a['average_evidence_coverage']} | Relevant-file coverage: {a['average_relevant_file_coverage']}",
+            f"Not provided: {a['not_provided_cases']} | Failed: {a['failed_cases']}",
+        ]
+    )

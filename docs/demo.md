@@ -45,8 +45,7 @@ uv run --project C:\path\to\ContextHub ctx deps worker.py
 uv run --project C:\path\to\ContextHub ctx pack "Explain how a task is submitted and processed" --no-llm
 ```
 
-The provider-free `--no-llm` flag is explicit and affects only this command;
-normal provider-backed commands retain their existing behavior.
+Every command in this demo is local and needs no API key. `--no-llm` keeps `pack` local.
 
 ## What to observe
 
@@ -57,7 +56,7 @@ normal provider-backed commands retain their existing behavior.
   guaranteed benchmark score.
 - `inspect queue.py` shows `TaskQueue`, `add`, and `pop`.
 - `deps worker.py` shows its dependency on `queue.py`.
-- `pack --no-llm` builds a bounded packet locally. The packet’s selected files
+- `pack` builds a bounded packet locally. The packet’s selected files
   and estimated token count are the delivered evidence; estimates are not
   exact model-token measurements.
 
@@ -67,8 +66,6 @@ normal provider-backed commands retain their existing behavior.
   directory.
 - If a command cannot find a file, confirm the current directory is the copied
   demo directory and use repository-relative paths such as `queue.py`.
-- Provider-backed commands may require credentials; use `--no-llm` for this
-  offline walkthrough.
 - If `uv` cannot start in a restricted environment, install the project using
   the procedure in the main README; do not copy a production index into the
   demo directory.
@@ -79,7 +76,7 @@ normal provider-backed commands retain their existing behavior.
 2. Run `scan` and `index` in a temporary directory.
 3. Search for queue behavior and point to the returned path/symbol.
 4. Inspect `queue.py` and show `deps worker.py`.
-5. Run the explicit `pack --no-llm` command and show selected evidence and
+5. Run the `pack` command and show selected evidence and
    estimated tokens.
 6. Mention that the demo is deterministic/offline and does not prove semantic
    correctness or provider-backed behavior.

@@ -181,13 +181,19 @@ class AgentHarness:
             packet = self.orchestrator_type(
                 self.root,
                 self.provider,
-                budget=ContextBudget(max_files=agent_task.max_files, max_tokens=agent_task.max_tokens),
+                budget=ContextBudget(
+                    max_files=agent_task.max_files, max_tokens=agent_task.max_tokens
+                ),
                 settings=self.settings,
             ).build(agent_task.task)
         except ProviderError:
-            return self._failure(agent_task, state, "Context provider unavailable while building the context packet.")
+            return self._failure(
+                agent_task, state, "Context provider unavailable while building the context packet."
+            )
         except Exception:
-            return self._failure(agent_task, state, "Context packet could not be built from the repository.")
+            return self._failure(
+                agent_task, state, "Context packet could not be built from the repository."
+            )
 
         self._record_context(state, packet)
         last_result: AgentModelResult | None = None
@@ -196,16 +202,49 @@ class AgentHarness:
             try:
                 result = self._plan(agent_task, packet)
             except ProviderError:
-                state.steps.append(AgentStep(iteration=iteration, phase="planning", status=ExecutionStatus.FAILED, message="Provider unavailable during planning."))
-                return self._failure(agent_task, state, "Context provider unavailable during planning.")
+                state.steps.append(
+                    AgentStep(
+                        iteration=iteration,
+                        phase="planning",
+                        status=ExecutionStatus.FAILED,
+                        message="Provider unavailable during planning.",
+                    )
+                )
+                return self._failure(
+                    agent_task, state, "Context provider unavailable during planning."
+                )
             except (json.JSONDecodeError, ValueError, TypeError):
-                state.steps.append(AgentStep(iteration=iteration, phase="planning", status=ExecutionStatus.FAILED, message="Model returned malformed structured planning data."))
-                return self._failure(agent_task, state, "Model returned malformed structured planning data.")
+                state.steps.append(
+                    AgentStep(
+                        iteration=iteration,
+                        phase="planning",
+                        status=ExecutionStatus.FAILED,
+                        message="Model returned malformed structured planning data.",
+                    )
+                )
+                return self._failure(
+                    agent_task, state, "Model returned malformed structured planning data."
+                )
             except Exception:
-                state.steps.append(AgentStep(iteration=iteration, phase="planning", status=ExecutionStatus.FAILED, message="Planning failed unexpectedly."))
+                state.steps.append(
+                    AgentStep(
+                        iteration=iteration,
+                        phase="planning",
+                        status=ExecutionStatus.FAILED,
+                        message="Planning failed unexpectedly.",
+                    )
+                )
                 return self._failure(agent_task, state, "Planning failed unexpectedly.")
             last_result = result
-            state.steps.append(AgentStep(iteration=iteration, phase="planning", status=ExecutionStatus.PLANNING, message="Structured plan generated.", result=result))
+            state.steps.append(
+                AgentStep(
+                    iteration=iteration,
+                    phase="planning",
+                    status=ExecutionStatus.PLANNING,
+                    message="Structured plan generated.",
+                    result=result,
+                )
+            )
             if result.status == "complete":
                 state.status = ExecutionStatus.COMPLETED
                 return self._outcome(agent_task, state, result)
@@ -231,14 +270,21 @@ class AgentHarness:
         ).build(agent_task.task)
         return self._repository_plan(agent_task, packet)
 
-    def execute_read_only_tools(self, task: AgentTask | str, calls: list[ToolCall | dict[str, object]]) -> list[ToolResult]:
+    def execute_read_only_tools(
+        self, task: AgentTask | str, calls: list[ToolCall | dict[str, object]]
+    ) -> list[ToolResult]:
         """Execute caller-supplied allowlisted tools within the task call budget."""
         agent_task = AgentTask(task=task) if isinstance(task, str) else task
         if not isinstance(agent_task, AgentTask):
             raise TypeError("task must be an AgentTask or non-empty string")
         if len(calls) > agent_task.max_tool_calls:
             raise ValueError("tool call list exceeds the task budget")
-        executor = ToolExecutor(self.root, provider=self.provider, settings=self.settings, max_calls=agent_task.max_tool_calls)
+        executor = ToolExecutor(
+            self.root,
+            provider=self.provider,
+            settings=self.settings,
+            max_calls=agent_task.max_tool_calls,
+        )
         results: list[ToolResult] = []
         for call in calls:
             result = executor.execute(call)
@@ -250,6 +296,7 @@ class AgentHarness:
     def validate_proposal(self, proposal: object, *, execute: bool = False) -> object:
         """Feed a bounded validation report back through the harness boundary."""
         from .validation import ProposalValidator, ValidationRequest
+
         return ProposalValidator(self.root).validate(proposal, ValidationRequest(execute=execute))
 
     def _plan(self, task: AgentTask, packet: ContextPacket) -> AgentModelResult:
@@ -283,17 +330,37 @@ class AgentHarness:
     def _repository_plan(self, task: AgentTask, packet: ContextPacket) -> RepositoryPlan:
         allowed_files = {item.path for item in packet.files}
         allowed_symbols = {item.symbol for item in packet.files if item.symbol}
-        evidence = [{"path": item.path, "symbol": item.symbol, "source": item.source, "reason": item.reason, "content": item.content} for item in packet.files]
+        evidence = [
+            {
+                "path": item.path,
+                "symbol": item.symbol,
+                "source": item.source,
+                "reason": item.reason,
+                "content": item.content,
+            }
+            for item in packet.files
+        ]
         prompt = json.dumps({"task": task.task, "repository_evidence": evidence}, sort_keys=True)
-        response = self.provider.generate(GenerationRequest(
-            system=(SYSTEM_PROMPT + " You are a read-only repository-aware planning agent. Return exactly one JSON object matching the RepositoryPlan schema: summary, objective, steps (id, description, files, symbols, depends_on), evidence_files, evidence_symbols, risks, assumptions, unresolved_questions, validation_commands. "
-                    "Only name files and symbols present in supplied repository_evidence. Mark suggestions as assumptions or risks. Do not execute commands, edit files, or claim unsupported repository facts."),
-            user=prompt[: self.settings.max_context_chars], model=self.settings.model,
-            temperature=self.settings.temperature, max_tokens=self.settings.max_tokens,
-        ))
+        response = self.provider.generate(
+            GenerationRequest(
+                system=(
+                    SYSTEM_PROMPT
+                    + " You are a read-only repository-aware planning agent. Return exactly one JSON object matching the RepositoryPlan schema: summary, objective, steps (id, description, files, symbols, depends_on), evidence_files, evidence_symbols, risks, assumptions, unresolved_questions, validation_commands. "
+                    "Only name files and symbols present in supplied repository_evidence. Mark suggestions as assumptions or risks. Do not execute commands, edit files, or claim unsupported repository facts."
+                ),
+                user=prompt[: self.settings.max_context_chars],
+                model=self.settings.model,
+                temperature=self.settings.temperature,
+                max_tokens=self.settings.max_tokens,
+            )
+        )
         plan = RepositoryPlan.model_validate(_parse_json_object(response.text))
-        referenced_files = set(plan.evidence_files) | {path for step in plan.steps for path in step.files}
-        referenced_symbols = set(plan.evidence_symbols) | {symbol for step in plan.steps for symbol in step.symbols}
+        referenced_files = set(plan.evidence_files) | {
+            path for step in plan.steps for path in step.files
+        }
+        referenced_symbols = set(plan.evidence_symbols) | {
+            symbol for step in plan.steps for symbol in step.symbols
+        }
         if not referenced_files <= allowed_files:
             raise ValueError("plan references files not supported by repository evidence")
         if not referenced_symbols <= allowed_symbols:
@@ -304,7 +371,14 @@ class AgentHarness:
     def _record_context(state: AgentExecutionState, packet: ContextPacket) -> None:
         state.context_paths = [item.path for item in packet.files]
         state.context_statistics = packet.statistics.model_dump(mode="json")
-        state.steps.append(AgentStep(iteration=0 + 1, phase="context", status=ExecutionStatus.PLANNING, message="Context packet assembled."))
+        state.steps.append(
+            AgentStep(
+                iteration=0 + 1,
+                phase="context",
+                status=ExecutionStatus.PLANNING,
+                message="Context packet assembled.",
+            )
+        )
 
     @staticmethod
     def _failure(task: AgentTask, state: AgentExecutionState, error: str) -> AgentOutcome:
@@ -320,7 +394,13 @@ class AgentHarness:
         )
 
     @staticmethod
-    def _outcome(task: AgentTask, state: AgentExecutionState, result: AgentModelResult | None, *, error: str | None = None) -> AgentOutcome:
+    def _outcome(
+        task: AgentTask,
+        state: AgentExecutionState,
+        result: AgentModelResult | None,
+        *,
+        error: str | None = None,
+    ) -> AgentOutcome:
         return AgentOutcome(
             task=task.task,
             status=state.status,
