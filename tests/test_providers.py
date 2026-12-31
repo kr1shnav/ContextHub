@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 from context_hub.analysis import analyze_task
 from context_hub.cli import app
 from context_hub.orchestration import ContextBudget, ContextOrchestrator
-from context_hub.providers import NVIDIAProvider, ProviderError, get_provider
+from context_hub.providers import MissingAPIKeyError, NVIDIAProvider, ProviderError, get_provider
 from context_hub.providers.config import ProviderSettings
 from context_hub.providers.models import GenerationRequest, GenerationResponse
 from context_hub.storage import index_repository
@@ -310,13 +310,17 @@ def test_generation_response_allows_missing_usage_and_rejects_bad_token_counts()
         GenerationResponse(text="{}", model="test", provider="NVIDIA", usage={"prompt_tokens": "1"})
 
 
-def test_nvidia_selection_and_missing_key(monkeypatch):
-    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+def test_nvidia_is_the_default_and_needs_only_a_key(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
     settings = ProviderSettings.from_env()
-    assert isinstance(get_provider(settings), NVIDIAProvider)
-    with pytest.raises(ProviderError, match="NVIDIA_API_KEY"):
-        get_provider(settings).generate(request())
+    assert settings.provider == "nvidia"
+    assert settings.base_url == "https://integrate.api.nvidia.com/v1"
+    assert isinstance(get_provider(), NVIDIAProvider)
+
+
+def test_missing_key_is_actionable():
+    with pytest.raises(MissingAPIKeyError, match="Set the NVIDIA_API_KEY"):
+        get_provider()
 
 
 def test_provider_settings_load_selected_nvidia_values(monkeypatch):
@@ -334,23 +338,15 @@ def test_provider_settings_load_selected_nvidia_values(monkeypatch):
     assert isinstance(get_provider(settings), NVIDIAProvider)
 
 
-def test_api_key_alone_never_selects_a_hosted_provider(monkeypatch):
-    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
+@pytest.mark.parametrize("name", ["nebius", "other"])
+def test_unsupported_provider_is_rejected_without_fallback(monkeypatch, name):
+    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", name)
     monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
-    settings = ProviderSettings.from_env()
-    assert settings.provider is None
-    assert settings.api_key is None
-    with pytest.raises(ProviderError, match="CONTEXT_HUB_PROVIDER=nvidia"):
-        get_provider(settings)
-
-
-def test_unsupported_provider_is_rejected(monkeypatch):
-    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "other")
-    with pytest.raises(ProviderError, match="Unsupported provider: other"):
+    with pytest.raises(ProviderError, match=f"Unsupported provider: {name}"):
         get_provider()
     result = CliRunner().invoke(app, ["provider", "status"])
     assert result.exit_code == 1
-    assert "Unsupported provider: other" in result.stdout
+    assert "unset CONTEXT_HUB_PROVIDER" in result.stdout
 
 
 def test_invalid_provider_settings_do_not_echo_values(monkeypatch):
@@ -362,30 +358,45 @@ def test_invalid_provider_settings_do_not_echo_values(monkeypatch):
     assert "hunter2" not in result.output
 
 
-def test_provider_status_reports_local_only_by_default(monkeypatch):
-    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
+def test_provider_status_reports_a_missing_key():
     result = CliRunner().invoke(app, ["provider", "status"])
     assert result.exit_code == 0
-    assert "none (local only)" in result.stdout
+    assert "Provider: NVIDIA" in result.stdout
+    assert "missing (set NVIDIA_API_KEY)" in result.stdout
 
 
-@pytest.mark.parametrize("command", [["agent-plan"], ["agent", "propose"]])
-@pytest.mark.parametrize(
-    ("provider", "expected"),
-    [(None, "CONTEXT_HUB_PROVIDER=nvidia"), ("nvidia", "NVIDIA API key is not configured")],
-)
-def test_agent_commands_explain_how_to_configure_nvidia(
-    monkeypatch, tmp_path, command, provider, expected
-):
+@pytest.mark.parametrize("command", [["agent-plan"], ["agent", "propose"], ["pack"], ["analyze"]])
+def test_ai_commands_explain_a_missing_key(monkeypatch, tmp_path, command):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    monkeypatch.delenv("CONTEXT_HUB_PROVIDER", raising=False)
-    if provider:
-        monkeypatch.setenv("CONTEXT_HUB_PROVIDER", provider)
     result = CliRunner().invoke(app, [*command, "Add tests"])
     assert result.exit_code == 1
-    assert expected in " ".join(result.stdout.split())
+    assert "Set the NVIDIA_API_KEY environment variable" in result.stdout
+    assert ("--no-llm" in result.stdout) == (command[0] in {"pack", "analyze"})
     assert "Traceback" not in result.output
+
+
+@pytest.mark.parametrize("command", ["pack", "analyze"])
+def test_pack_and_analyze_use_nvidia_by_default(monkeypatch, tmp_path, command):
+    (tmp_path / "queue.py").write_text("class TaskQueue:\n    pass\n", encoding="utf-8")
+    index_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
+    urls = []
+
+    def post(self, url, **kwargs):
+        urls.append(url)
+        content = '{"task_type":"explanation","confidence":0.9,"reasoning":"from nvidia"}'
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": content}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    result = CliRunner().invoke(app, [command, "explain queue", "--json"])
+    assert result.exit_code == 0, result.output
+    assert "from nvidia" in result.stdout
+    assert set(urls) == {"https://integrate.api.nvidia.com/v1/chat/completions"}
 
 
 def test_provider_status_uses_selected_provider_without_network(monkeypatch):
@@ -394,7 +405,7 @@ def test_provider_status_uses_selected_provider_without_network(monkeypatch):
     monkeypatch.setenv("NVIDIA_MODEL", "nvidia/test-model")
     result = CliRunner().invoke(app, ["provider", "status"])
     assert result.exit_code == 0
-    assert "Provider: Nvidia" in result.stdout
+    assert "Provider: NVIDIA" in result.stdout
     assert "Model: nvidia/test-model" in result.stdout
     assert "API key: configured" in result.stdout
     assert "nvidia-test-key" not in result.stdout
@@ -405,7 +416,7 @@ def test_analyze_explicit_nvidia_missing_key_does_not_fall_back(monkeypatch, tmp
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    result = CliRunner().invoke(app, ["analyze", "Explain the architecture", "--hosted"])
+    result = CliRunner().invoke(app, ["analyze", "Explain the architecture"])
     assert result.exit_code == 1
     assert "NVIDIA API key is not configured" in result.stdout
 

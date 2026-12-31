@@ -10,9 +10,9 @@ from .base import ProviderError
 
 
 class ProviderSettings(BaseModel):
-    """Settings for the optional hosted provider; `provider=None` means local only."""
+    """Settings for NVIDIA, the default and only AI provider."""
 
-    provider: str | None = None
+    provider: str = "nvidia"
     model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     api_key: str | None = None
     base_url: str = "https://integrate.api.nvidia.com/v1"
@@ -36,10 +36,11 @@ class ProviderSettings(BaseModel):
     @classmethod
     def from_env(cls) -> "ProviderSettings":
         values: dict[str, object] = {}
+        # Optional: a leftover setting for a removed provider must be reported, not ignored.
         provider = os.getenv("CONTEXT_HUB_PROVIDER", "").strip().lower()
         if provider:
             values["provider"] = provider
-        if provider == "nvidia":
+        if provider in {"", "nvidia"}:
             for env, field in (
                 ("NVIDIA_API_KEY", "api_key"),
                 ("NVIDIA_MODEL", "model"),

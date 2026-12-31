@@ -1,22 +1,20 @@
-from .base import ProviderError
+from .base import MissingAPIKeyError, ProviderError
 from .config import ProviderSettings
 from .nvidia import NVIDIAProvider
 
-NOT_CONFIGURED = (
-    "This command needs a hosted model, and none is configured. "
-    "To opt in to NVIDIA, set CONTEXT_HUB_PROVIDER=nvidia and NVIDIA_API_KEY, "
-    "then check the result with `ctx provider status`."
+MISSING_API_KEY = (
+    "NVIDIA API key is not configured. Set the NVIDIA_API_KEY environment variable and try again."
 )
 
 
 def get_provider(settings: ProviderSettings | None = None) -> NVIDIAProvider:
-    """Return the explicitly selected hosted provider; never choose one implicitly."""
+    """Return NVIDIA, or explain what is missing. There is no fallback provider."""
     settings = settings or ProviderSettings.from_env()
-    if settings.provider is None:
-        raise ProviderError(NOT_CONFIGURED)
-    if settings.provider.lower() == "nvidia":
-        return NVIDIAProvider(settings)
-    raise ProviderError(
-        f"Unsupported provider: {settings.provider}. "
-        "Set CONTEXT_HUB_PROVIDER=nvidia, or unset it to use local commands only."
-    )
+    if settings.provider.lower() != "nvidia":
+        raise ProviderError(
+            f"Unsupported provider: {settings.provider}. NVIDIA is the only provider; "
+            "unset CONTEXT_HUB_PROVIDER."
+        )
+    if not settings.api_key:
+        raise MissingAPIKeyError(MISSING_API_KEY)
+    return NVIDIAProvider(settings)

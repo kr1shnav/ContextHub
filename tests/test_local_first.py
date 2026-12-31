@@ -1,4 +1,4 @@
-"""Local commands must never contact, or be broken by, a hosted provider."""
+"""Local operations must never contact, or be broken by, the AI provider."""
 
 import json
 
@@ -21,7 +21,6 @@ def project(tmp_path, monkeypatch):
     index_repository(tmp_path)
     monkeypatch.chdir(tmp_path)
     # Fully configured, with one invalid setting: local commands must ignore all of it.
-    monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
     monkeypatch.setenv("NVIDIA_API_KEY", "nvidia-test-key")
     monkeypatch.setenv("CONTEXT_HUB_RETRIES", "not-a-number")
 
@@ -47,12 +46,11 @@ def test_analyze_locally_reports_index_matches(project):
 @pytest.mark.parametrize(
     "command",
     [
-        ["analyze", "explain queue"],
-        ["pack", "explain queue"],
+        ["analyze", "explain queue", "--no-llm"],
         ["pack", "explain queue", "--no-llm"],
     ],
 )
-def test_cli_analysis_is_local_even_when_nvidia_is_configured(project, command):
+def test_no_llm_is_local_even_when_nvidia_is_configured(project, command):
     result = runner.invoke(app, command)
     assert result.exit_code == 0, result.output
     assert "queue.py" in result.stdout
@@ -77,24 +75,9 @@ def test_mcp_packets_are_local(project):
     assert packet["selected_paths"] == ["queue.py"]
 
 
-def test_hosted_flag_requires_configuration(project, monkeypatch):
-    monkeypatch.delenv("CONTEXT_HUB_PROVIDER")
-    monkeypatch.delenv("CONTEXT_HUB_RETRIES")
-    for command in ("pack", "analyze"):
-        result = runner.invoke(app, [command, "explain queue", "--hosted"])
-        assert result.exit_code == 1
-        assert "CONTEXT_HUB_PROVIDER=nvidia" in " ".join(result.stdout.split())
-
-
-def test_hosted_and_no_llm_conflict(project):
-    result = runner.invoke(app, ["pack", "x", "--hosted", "--no-llm"])
-    assert result.exit_code == 1
-    assert "not both" in result.stdout
-
-
 @pytest.mark.parametrize("command", ["pack", "analyze"])
 def test_missing_index_is_actionable(tmp_path, monkeypatch, command):
     monkeypatch.chdir(tmp_path)
-    result = runner.invoke(app, [command, "explain queue"])
+    result = runner.invoke(app, [command, "explain queue", "--no-llm"])
     assert result.exit_code == 1
     assert "ctx index" in result.stdout

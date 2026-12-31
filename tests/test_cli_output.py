@@ -36,7 +36,7 @@ def project(tmp_path, monkeypatch):
         ["deps", "worker.py"],
         ["dependents", "queue.py"],
         ["search", "queue"],
-        ["pack", "queue", "--json"],
+        ["pack", "queue", "--no-llm", "--json"],
     ],
 )
 def test_redirected_output_survives_a_legacy_code_page(project, command):
@@ -51,7 +51,7 @@ def test_redirected_output_survives_a_legacy_code_page(project, command):
 
 
 def test_pack_json_preserves_file_content(project):
-    result = runner.invoke(app, ["pack", "queue", "--json"])
+    result = runner.invoke(app, ["pack", "queue", "--no-llm", "--json"])
     files = {item["path"]: item["content"] for item in json.loads(result.stdout)["files"]}
     assert files["queue.py"] == (project / "queue.py").read_text(encoding="utf-8")
 

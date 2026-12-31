@@ -4,7 +4,7 @@ import io
 import json
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from rich.console import Console
@@ -23,7 +23,7 @@ from .packet_evaluation import evaluate_packets, render_packet_summary
 from .performance import render_performance_summary, run_performance_benchmark, validate_repeats
 from .project import init_project, project_status
 from .proposals import ChangeProposal, ProposalGenerator, ProposalLimits, ProposedFileDiff
-from .providers import MockProvider, ProviderError, get_provider
+from .providers import MissingAPIKeyError, MockProvider, ProviderError, get_provider
 from .providers.config import ProviderSettings
 from .retrieval import RetrievalEngine, RetrievalQuery
 from .scanner import scan_repository
@@ -32,7 +32,7 @@ from .unified_evaluation import SUITES, render_unified_summary, run_unified_eval
 from .validation import CheckKind, ProposalValidator, ValidationCheck, ValidationRequest
 
 app = typer.Typer(name="ctx", help="Context orchestration infrastructure for coding agents.")
-provider_app = typer.Typer(name="provider", help="Optional hosted-provider configuration.")
+provider_app = typer.Typer(name="provider", help="NVIDIA provider configuration.")
 mcp_app = typer.Typer(name="mcp", help="Model Context Protocol server commands.")
 agent_app = typer.Typer(name="agent", help="Read-only agent planning and proposal commands.")
 eval_app = typer.Typer(name="eval", help="Deterministic benchmark evaluation commands.")
@@ -41,7 +41,7 @@ app.add_typer(mcp_app)
 app.add_typer(agent_app)
 app.add_typer(eval_app)
 console = Console()
-HOSTED_HELP = "Send the task and matching repository context to the configured hosted model."
+NO_LLM_HELP = "Run locally: no API key, no network request."
 
 
 def _print(text: str, style: str | None = None) -> None:
@@ -571,37 +571,38 @@ def eval_all(
 
 @provider_app.command("status")
 def provider_status() -> None:
-    """Show optional hosted-provider settings without making a network request."""
+    """Show NVIDIA settings without making a network request."""
     try:
         settings = ProviderSettings.from_env()
-        if settings.provider is None:
-            _print("Provider: none (local only)")
-            _print("Hosted models are optional. To enable NVIDIA, set:")
-            _print("  CONTEXT_HUB_PROVIDER=nvidia")
-            _print("  NVIDIA_API_KEY=<your key>")
-            return
         get_provider(settings)
+    except MissingAPIKeyError:
+        pass  # Reported below as a missing key.
     except ProviderError as exc:
         _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
-    _print(f"Provider: {settings.provider.title()}")
+    _print("Provider: NVIDIA")
     _print(f"Model: {settings.model}")
-    _print(f"API key: {'configured' if settings.api_key else 'missing'}")
+    _print(f"API key: {'configured' if settings.api_key else 'missing (set NVIDIA_API_KEY)'}")
     _print(f"Endpoint: {settings.base_url}")
+
+
+def _exit_without_key(exc: MissingAPIKeyError) -> NoReturn:
+    _print(f"{exc} To run locally instead, add --no-llm.", style="red")
+    raise typer.Exit(code=1) from exc
 
 
 @app.command()
 def analyze(
     task: Annotated[str, typer.Argument(help="Developer task to analyze.")],
     limit: Annotated[int, typer.Option("--limit", min=1, max=50)] = 10,
-    hosted: Annotated[bool, typer.Option("--hosted", help=HOSTED_HELP)] = False,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help=NO_LLM_HELP)] = False,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit machine-readable JSON.")
     ] = False,
 ) -> None:
-    """Find the files and symbols most relevant to a task, using the local index."""
+    """Analyze a task with NVIDIA, or locally with --no-llm. Requires an index."""
     try:
-        if hosted:
+        if not no_llm:
             settings = ProviderSettings.from_env()
             provider = get_provider(settings)
             _require_index()
@@ -611,6 +612,8 @@ def analyze(
             result = analyze_locally(task, Path.cwd(), limit=limit)
     except typer.Exit:
         raise
+    except MissingAPIKeyError as exc:
+        _exit_without_key(exc)
     except Exception as exc:
         _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
@@ -628,20 +631,14 @@ def pack(
     task: Annotated[str, typer.Argument(help="Developer task for context assembly.")],
     max_files: Annotated[int, typer.Option("--max-files", min=1, max=100)] = 10,
     max_tokens: Annotated[int, typer.Option("--max-tokens", min=100)] = 6000,
-    no_llm: Annotated[
-        bool,
-        typer.Option("--no-llm", help="Local analysis only. This is the default."),
-    ] = False,
-    hosted: Annotated[bool, typer.Option("--hosted", help=HOSTED_HELP)] = False,
+    no_llm: Annotated[bool, typer.Option("--no-llm", help=NO_LLM_HELP)] = False,
     json_output: Annotated[
         bool, typer.Option("--json", help="Emit machine-readable JSON.")
     ] = False,
 ) -> None:
-    """Assemble a bounded, evidence-backed context packet."""
+    """Assemble a context packet with NVIDIA, or locally with --no-llm. Requires an index."""
     try:
-        if hosted and no_llm:
-            raise ValueError("Use either --hosted or --no-llm, not both.")
-        provider = get_provider() if hosted else MockProvider()
+        provider = MockProvider() if no_llm else get_provider()
         _require_index()
         packet = ContextOrchestrator(
             Path.cwd(),
@@ -650,6 +647,8 @@ def pack(
         ).build(task)
     except typer.Exit:
         raise
+    except MissingAPIKeyError as exc:
+        _exit_without_key(exc)
     except Exception as exc:
         _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
@@ -678,7 +677,7 @@ def agent_propose(
     filename: Annotated[str, typer.Option("--filename")] = "proposal.patch",
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Generate a validated patch proposal without applying it."""
+    """Generate a patch proposal with NVIDIA, without applying it."""
     try:
         root = Path.cwd()
         provider = get_provider()
@@ -765,7 +764,7 @@ def agent_plan(
     max_tokens: Annotated[int, typer.Option("--max-tokens", min=100, max=100000)] = 6000,
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
-    """Create a validated, read-only implementation plan from repository context."""
+    """Create a read-only implementation plan with NVIDIA."""
     try:
         plan = AgentHarness(Path.cwd(), get_provider()).plan_repository_task(
             AgentTask(task=task, max_files=max_files, max_tokens=max_tokens)

@@ -231,7 +231,8 @@ These commands read files directly, so they do not need an index. The exception 
 
 #### `ctx pack`
 
-- **Purpose:** Build a context packet for a task. Requires an index.
+- **Purpose:** Build a context packet for a task. Uses [NVIDIA](#configuration) to refine the
+  selection, or runs locally with `--no-llm`. Requires an index.
 - **Syntax:** `ctx pack TASK [OPTIONS]`
 - **Arguments:** `TASK` describes what you want to do, in quotes.
 
@@ -240,21 +241,22 @@ These commands read files directly, so they do not need an index. The exception 
 | `--max-files N` | Maximum files, 1 to 100. Default: 10. |
 | `--max-tokens N` | Maximum estimated tokens, at least 100. Default: 6000. |
 | `--json` | Print the full packet, including file contents. |
-| `--no-llm` | Local analysis only. This is already the default. |
-| `--hosted` | Also use the [configured hosted model](#optional-nvidia). |
+| `--no-llm` | Run locally: no API key, no network request. |
 
-- **Example:** `ctx pack "Explain task processing" --max-files 5 --json`
+- **Example:** `ctx pack "Explain task processing" --max-files 5 --no-llm --json`
 - **Expected result:** The selected files with scores and reasons. With `--json`, the
   `assembled_context` field holds text you can give to an AI tool.
 
 Packets contain your source code. Review them before sharing.
 
-Files linked by imports can rank above direct matches, especially in larger projects.
-If a file you expect is missing, find it with `ctx search`.
+A file too large for the token limit is included as an excerpt of its matching classes
+and functions, marked with line numbers. If a file you expect is missing, raise
+`--max-tokens` or find it with `ctx search`.
 
 #### `ctx analyze`
 
-- **Purpose:** List the files and symbols most likely to matter for a task. Requires an index.
+- **Purpose:** Describe a task: its type, likely files and symbols, and open questions. Uses
+  [NVIDIA](#configuration), or lists index matches with `--no-llm`. Requires an index.
 - **Syntax:** `ctx analyze TASK [OPTIONS]`
 - **Arguments:** `TASK` describes what you want to do, in quotes.
 
@@ -262,11 +264,11 @@ If a file you expect is missing, find it with `ctx search`.
 |---|---|
 | `--limit N` | Maximum index matches to consider, 1 to 50. Default: 10. |
 | `--json` | Print JSON. |
-| `--hosted` | Ask the [configured hosted model](#optional-nvidia) instead. |
+| `--no-llm` | Run locally: no API key, no network request. |
 
-- **Example:** `ctx analyze "explain the task queue"`
-- **Expected result:** Keywords, likely files, likely symbols and a confidence score. The
-  local version reports index matches; fields that need a model, such as domains, stay empty.
+- **Example:** `ctx analyze "explain the task queue" --no-llm`
+- **Expected result:** Keywords, likely files, likely symbols and a confidence score. With
+  `--no-llm`, fields that need a model, such as domains, stay empty.
 
 #### `ctx mcp serve`
 
@@ -278,13 +280,12 @@ If a file you expect is missing, find it with `ctx search`.
 
 ### Plan and review changes
 
-`agent-plan` and `agent propose` need the [optional NVIDIA setup](#optional-nvidia).
-Without it, they stop and tell you what to configure. None of these commands changes
-your source files.
+`agent-plan` and `agent propose` need an [NVIDIA API key](#configuration) and have no local
+mode. None of these commands changes your source files.
 
 #### `ctx agent-plan`
 
-- **Purpose:** Ask the hosted model for a step-by-step plan.
+- **Purpose:** Ask NVIDIA for a step-by-step plan.
 - **Syntax:** `ctx agent-plan TASK [OPTIONS]`
 - **Arguments:** `TASK` describes the change, in quotes.
 
@@ -300,7 +301,7 @@ your source files.
 
 #### `ctx agent propose`
 
-- **Purpose:** Ask the hosted model for a patch to review. The patch is never applied.
+- **Purpose:** Ask NVIDIA for a patch to review. The patch is never applied.
 - **Syntax:** `ctx agent propose TASK [OPTIONS]`
 - **Arguments:** `TASK` describes the change, in quotes.
 
@@ -336,11 +337,11 @@ your source files.
 
 #### `ctx provider status`
 
-- **Purpose:** Show whether a hosted model is configured. It makes no network request.
+- **Purpose:** Show the NVIDIA settings. It makes no network request.
 - **Syntax:** `ctx provider status`
 - **Example:** `ctx provider status`
-- **Expected result:** `Provider: none (local only)`, or the NVIDIA model, the endpoint and
-  whether a key is set. The key is never shown.
+- **Expected result:** The model, the endpoint and whether a key is set. The key is never
+  shown.
 
 ### Measure quality
 
@@ -507,38 +508,38 @@ limits. More detail is in the [architecture guide](docs/architecture.md).
 
 ## Configuration
 
-There is nothing to configure for local use. Size limits are command options, and all
-data stays in `.context-hub/`.
-
-Files matched by simple `.gitignore` entries, such as `build/` or `notes.txt`, are
-skipped. Wildcard patterns such as `*.log` are not supported yet.
-
-### Optional NVIDIA
-
-Only `agent-plan`, `agent propose` and the `--hosted` option use a hosted model. Setting
-a key alone does not enable it; you must also choose the provider.
+AI-powered commands use NVIDIA. The only setting they need is an API key, which you can
+create at [build.nvidia.com](https://build.nvidia.com/).
 
 Windows (PowerShell):
 
 ```powershell
-$env:CONTEXT_HUB_PROVIDER = "nvidia"
-$env:NVIDIA_API_KEY = "<your key>"
+$env:NVIDIA_API_KEY = "your_api_key"
 ctx provider status
 ```
 
 Linux and macOS:
 
 ```bash
-export CONTEXT_HUB_PROVIDER=nvidia
-export NVIDIA_API_KEY="<your key>"
+export NVIDIA_API_KEY=your_api_key
 ctx provider status
 ```
 
-`agent-plan` and `agent propose` send the contents of selected files to NVIDIA.
-`--hosted` sends your task with file paths, symbol names and scores, not file contents.
-Other settings are in the [provider guide](docs/providers.md).
+These last until you close the terminal. Never save a key in your repository.
 
-Nebius is no longer supported. You can delete any `NEBIUS_*` variables.
+| Command | Without a key | Sent to NVIDIA |
+|---|---|---|
+| `pack`, `analyze` | Add `--no-llm` to run locally | Task, file paths, symbol names and scores |
+| `agent-plan`, `agent propose` | Not available | Task and the contents of selected files |
+| MCP `build_context_packet` | Use `local_only` | Task, file paths, symbol names and scores |
+| Everything else | Works | Nothing |
+
+If the key is missing or a request fails, the command stops with an error. Context Hub
+never switches to another provider. The model and other optional settings are in the
+[provider guide](docs/providers.md).
+
+Index data stays in `.context-hub/`. Files matched by simple `.gitignore` entries, such as
+`build/` or `notes.txt`, are skipped. Wildcard patterns such as `*.log` are not supported yet.
 
 ## Troubleshooting
 
@@ -548,9 +549,9 @@ Nebius is no longer supported. You can delete any `NEBIUS_*` variables.
 | `No Context Hub index found` | Run `ctx index .` in the root of the repository. |
 | `File not found or ignored` | Use a path relative to the current folder. Ignored and secret-looking files are not available. |
 | Search misses new code | Run `ctx index .` again. |
-| `pack` is slow | Large repositories can take several seconds, because `pack` re-reads the code each time. |
 | Search finds nothing | Use words from file, class or function names. |
-| `This command needs a hosted model` | The command needs [NVIDIA](#optional-nvidia). `pack` and `analyze` work without it. |
+| `NVIDIA API key is not configured` | Set [`NVIDIA_API_KEY`](#configuration), or add `--no-llm` to `pack` or `analyze`. |
+| `Unsupported provider` | Remove the `CONTEXT_HUB_PROVIDER` variable; it is no longer needed. |
 | An import is not matched to a file | Absolute imports in projects with a `src/` folder are not matched yet. |
 
 There is more in the [troubleshooting guide](docs/troubleshooting.md).

@@ -32,7 +32,7 @@ class ContextOrchestrator:
         self.root = root.resolve()
         self.provider = provider
         self.budget = budget or ContextBudget()
-        # Local packets must not depend on hosted-provider environment variables.
+        # Local packets must not depend on AI provider environment variables.
         self.settings = settings or (
             ProviderSettings.from_env() if getattr(provider, "hosted", True) else ProviderSettings()
         )
