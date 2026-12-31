@@ -138,7 +138,8 @@ class CodeGraph:
         return seen - {node}
 
     def dependents(self, node: str) -> set[str]:
-        return {edge.source for edge in self.edges if edge.target == node}
+        kinds = {RelationshipType.IMPORTS, RelationshipType.DEPENDS_ON}
+        return {edge.source for edge in self.edges if edge.target == node and edge.kind in kinds}
 
 
 def build_code_graph(repository: Repository) -> CodeGraph:
