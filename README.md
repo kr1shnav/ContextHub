@@ -1,271 +1,580 @@
-# ContextHub
+# Context Hub
 
-ContextHub is a Python CLI for turning a code repository into bounded,
-inspectable context for AI-assisted development. It scans files, extracts
-language-aware metadata, builds a local SQLite index and code graph, retrieves
-relevant evidence, and can ask a configured LLM provider for structured task
-analysis.
+Context Hub is a command-line tool that finds the parts of a code repository that
+matter for a task and packages them for an AI coding tool.
 
-It is aimed at developers, reviewers, and coding-agent workflows that need
-repeatable repository understanding before planning or implementation. The
-local indexing and retrieval pipeline is deterministic; provider-backed task
-analysis remains subject to model availability and response quality. ContextHub
-does not apply generated patches, execute arbitrary agent commands, guarantee
-semantic correctness, or claim fully grounded answers.
+It scans your files, records symbols and imports in a small local database, and
+builds a **context packet**: the relevant files for a task, kept within a size limit
+you choose. It runs on your machine. You do not need an account, an API key, or a
+network connection once it is installed.
+
+It is for developers who use AI coding tools, and for anyone finding their way
+around an unfamiliar codebase.
+
+## Contents
+
+- [Why Context Hub?](#why-context-hub)
+- [Features](#features)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [CLI reference](#cli-reference)
+- [Common workflows](#common-workflows)
+- [Architecture](#architecture)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [License](#license)
+
+## Why Context Hub?
+
+AI coding tools work best when they see the right files and little else. Choosing
+those files by hand is slow, and pasting a whole repository wastes the model's limit.
+
+| | Text search | Context Hub |
+|---|---|---|
+| Matches | Text inside files | File paths, symbol names and imports |
+| Follows imports | No | Yes, in both directions |
+| Explains each result | No | Yes, with a score and a reason |
+| Limits output size | No | Yes, by file count and estimated tokens |
+
+Context Hub does not search inside function bodies or comments, so keep using text
+search for that. Matching is based on words, not meaning.
 
 ## Features
 
-- Deterministic repository scanning with file size, line count, modification
-  time, SHA-256 content hashes, detected language, and parse results.
-- Exclusions for common generated/dependency directories, `.gitignore` rules,
-  binary files, symlink escapes, and likely secret files such as `.env`,
-  credentials, secrets, `.pem`, `.key`, and `.p12` files.
-- Language detection for Python, JavaScript/TypeScript, Java, C/C++, Go, Rust,
-  HTML, CSS, JSON, YAML, Markdown, SQL, and shell files.
-- Python AST parsing plus deterministic regex-based symbol/import extraction
-  for several other languages. Parse failures are retained as metadata.
-- Incremental SQLite indexing with new, modified, and deleted file tracking.
-- Symbol and import metadata, direct dependencies, dependents, and an
-  in-memory code graph with resolved and unresolved import relationships.
-- Lexical search with symbol, path/import, and bounded graph signals.
-- Bounded context packets with file, token, character, and graph budgets.
-- Configurable Nebius and NVIDIA OpenAI-compatible providers, plus a
-  deterministic `MockProvider` for offline packet flows.
-- Strict structured task analysis with optional provider usage metadata kept
-  outside the task-analysis schema.
-- Read-only MCP, planning, proposal, validation, and offline evaluation
-  commands.
+- **Scanning:** detects languages and extracts symbols and imports. Python is parsed
+  fully; JavaScript, TypeScript, Java, C, C++, Go and Rust use simpler patterns.
+- **Local index:** stored in SQLite and updated only for files that changed.
+- **Search:** ranked results with scores and reasons.
+- **Dependencies:** what a file imports, and what imports it.
+- **Context packets:** relevant file contents within a size limit, as text or JSON.
+- **MCP server:** lets MCP-compatible coding tools query your repository. MCP (Model
+  Context Protocol) is a standard way to connect tools to AI assistants.
+- **Safe by default:** skips binary files, links that leave the repository, and files
+  that look like secrets, such as `.env` and `.pem`.
+- **Optional hosted model:** NVIDIA can be enabled for planning and patch proposals.
+  It is off unless you turn it on.
 
-## Architecture and pipeline
+## Installation
 
-```mermaid
-flowchart LR
-    A[Repository files] --> B[scan_repository]
-    B --> C[RepositoryFile metadata]
-    B --> D[Python AST or regex parsing]
-    D --> E[ParsedSource: symbols and imports]
-    C --> F[index_repository]
-    E --> F
-    F --> G[(.context-hub/index.db)]
-    C --> H[build_code_graph]
-    E --> H
-    G --> I[RetrievalEngine.search]
-    H --> I
-    I --> J[ContextOrchestrator]
-    J --> K[Bounded ContextPacket]
-    I --> L[analyze_task]
-    L --> M[Configured LLM provider]
-    M --> N[Strict TaskAnalysis]
-    K --> O[CLI, MCP, planning, evaluation]
-    N --> O
+You need [Git](https://git-scm.com/) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Context Hub needs Python 3.12 or newer; uv can download it for you.
+
+**Windows (PowerShell), Linux and macOS** use the same commands:
+
+```bash
+git clone https://github.com/kr1shnav/ContextHub.git
+cd ContextHub
+uv tool install .
+ctx --help
 ```
 
-`ctx scan` performs discovery and parsing in memory. `ctx index` persists file
-and parsed-source metadata to `.context-hub/index.db`. Graph construction uses
-the scanned repository model and represents files, symbols, imports,
-dependencies, and unresolved relationships in memory. Search reads the local
-index and uses graph signals where available. Packet assembly combines search
-evidence with explicit budgets. `ctx analyze` builds a bounded task prompt and
-sends it to the selected provider; it does not itself produce a complete
-architecture answer.
+If `ctx` is not found, run `uv tool update-shell` and open a new terminal.
 
-The MCP server, read-only planning tools, proposal generation, validation, and
-evaluation suites are implemented integrations. Embeddings, vector databases,
-automatic patch application, arbitrary agent execution, and guaranteed
-semantic grounding are not implemented.
+To update, run `git pull` and then `uv tool install --reinstall .` in the same folder.
+To remove it, run `uv tool uninstall context-hub`.
 
-See [docs/architecture.md](docs/architecture.md) and
-[docs/providers.md](docs/providers.md) for deeper details.
+To work on Context Hub itself, see [Development](#development).
 
-## Installation and quick start
+## Quick start
 
-Requirements are Python 3.12+ and [uv](https://docs.astral.sh/uv/). From
-Windows Command Prompt in a checkout:
+Try it on the small example project included in this repository:
 
-```bat
-uv sync
-uv run ctx --help
-uv run ctx init .
-uv run ctx scan .
-uv run ctx index .
-uv run ctx search "context packet assembly" --limit 5
-uv run ctx graph .
-uv run ctx pack "Explain how ContextOrchestrator builds a context packet" --no-llm
+```bash
+cd examples/demo-repository
+ctx init .
+ctx index .
+ctx search "task queue" --limit 2
+ctx inspect queue.py
+ctx pack "Explain how a task is submitted and processed"
 ```
 
-`uv sync` installs the project declared in `pyproject.toml`; the `ctx` console
-script is registered as `context_hub.cli:app`. `ctx init` creates local
-`.context-hub/metadata.json`; `ctx index` creates or updates the SQLite index.
-The `--no-llm` packet path uses deterministic local analysis and needs no API
-key or network access.
+The last command prints:
+
+```text
+Context Packet
+Task: Explain how a task is submitted and processed
+Files: 3
+Estimated tokens: 163
+  app.py (0.55): depends_on related to queue.py
+  worker.py (0.55): depends_on related to queue.py
+  queue.py (0.43): Symbol token match: TaskQueue
+```
+
+Token counts are estimates and may differ slightly on your machine. To get the file
+contents as well, add `--json`.
+
+To use it on your own project, run `ctx init .` and `ctx index .` in that project's
+folder. Context Hub keeps its data in `.context-hub/`; add that folder to your
+`.gitignore`.
 
 ## CLI reference
 
-Run `uv run ctx --help` or `uv run ctx <command> --help` for generated help.
+Run commands from the root of the repository you want to explore. Add `--help` to any
+command to see its options.
 
-### Project and repository commands
+| Global option | Purpose |
+|---|---|
+| `--help` | Show help. |
+| `--install-completion` | Install tab completion for your shell. |
+| `--show-completion` | Print the completion script. |
 
-| Command | Arguments and options | Purpose |
-|---|---|---|
-| `ctx version` | None | Print the package version. |
-| `ctx init [PATH]` | Optional path, default `.` | Create ContextHub metadata. |
-| `ctx status [PATH]` | Optional path, default `.` | Show project and index status. |
-| `ctx scan [PATH]` | Optional path, default `.` | Scan files and report repository intelligence. |
-| `ctx index [PATH]` | Optional path, default `.`; `--force` | Create or incrementally update the index; `--force` reparses discovered files. |
-| `ctx inspect PATH` | Required repository-relative file | Show metadata, symbols, and imports. |
-| `ctx symbols PATH` | Required repository-relative file | List discovered symbols. |
-| `ctx graph [PATH]` | Optional path, default `.` | Build and summarize the code graph. |
-| `ctx deps PATH` | Required repository-relative file | Show direct dependencies. |
-| `ctx dependents PATH` | Required repository-relative file | Show dependent files. |
-| `ctx search QUERY` | Required query; `--limit 1..100` default `20`; `--path PREFIX`; `--explain` | Search indexed context using lexical and graph signals. |
+Commands exit with `0` on success, `1` on failure and `2` for invalid arguments.
 
-Examples:
+### Set up a project
 
-```bat
-uv run ctx status .
-uv run ctx inspect src/context_hub/cli.py
-uv run ctx symbols src/context_hub/cli.py
-uv run ctx deps src/context_hub/orchestration/orchestrator.py
-uv run ctx search "how context packets are assembled" --limit 5 --explain
+#### `ctx version`
+
+- **Purpose:** Print the installed version.
+- **Syntax:** `ctx version`
+- **Example:** `ctx version`
+- **Expected result:** `Context Hub 0.1.0`
+
+#### `ctx init`
+
+- **Purpose:** Create the `.context-hub/` folder and its `project.json`.
+- **Syntax:** `ctx init [PATH]`
+- **Arguments:** `PATH` is the project folder. Default: the current folder.
+- **Example:** `ctx init .`
+- **Expected result:** The created folder, and whether Git was detected. Git is optional.
+
+#### `ctx index`
+
+- **Purpose:** Create or update the index used by `search`, `pack` and `analyze`.
+- **Syntax:** `ctx index [PATH] [--force]`
+- **Arguments:** `PATH` is the project folder. Default: the current folder.
+- **Options:** `--force` re-reads every file, not only changed ones.
+- **Example:** `ctx index .`
+- **Expected result:** Counts of new, modified, deleted and unchanged files. Run it again
+  after changing code.
+
+#### `ctx status`
+
+- **Purpose:** Show project details and when the index was last updated.
+- **Syntax:** `ctx status [PATH]`
+- **Arguments:** `PATH` is the project folder. Default: the current folder.
+- **Example:** `ctx status`
+- **Expected result:** A table of project details and index counts. It exits with `1` if
+  the project has not been initialized.
+
+### Explore code
+
+These commands read files directly, so they do not need an index. The exception is
+`ctx search`.
+
+#### `ctx scan`
+
+- **Purpose:** Summarize the languages, symbols and imports in a repository.
+- **Syntax:** `ctx scan [PATH]`
+- **Arguments:** `PATH` is the repository folder. Default: the current folder.
+- **Example:** `ctx scan .`
+- **Expected result:** File counts per language, and symbol and import totals. Nothing is saved.
+
+#### `ctx inspect`
+
+- **Purpose:** Show one file's language, size, symbols and imports.
+- **Syntax:** `ctx inspect PATH`
+- **Arguments:** `PATH` is a file path relative to the current folder.
+- **Example:** `ctx inspect worker.py`
+- **Expected result:** File details, then each symbol and import with its line number.
+
+#### `ctx symbols`
+
+- **Purpose:** List the classes, functions and methods in one file.
+- **Syntax:** `ctx symbols PATH`
+- **Arguments:** `PATH` is a file path relative to the current folder.
+- **Example:** `ctx symbols queue.py`
+- **Expected result:** One line per symbol, such as `method add (TaskQueue) lines 5-6`.
+
+#### `ctx graph`
+
+- **Purpose:** Summarize how files, symbols and imports are connected.
+- **Syntax:** `ctx graph [PATH]`
+- **Arguments:** `PATH` is the repository folder. Default: the current folder.
+- **Example:** `ctx graph .`
+- **Expected result:** Totals, including imports that could not be matched to a file in
+  the repository.
+
+#### `ctx deps`
+
+- **Purpose:** Show what a file imports.
+- **Syntax:** `ctx deps PATH`
+- **Arguments:** `PATH` is a file path relative to the current folder.
+- **Example:** `ctx deps worker.py`
+- **Expected result:** `-> queue.py`. External packages are listed by name.
+
+#### `ctx dependents`
+
+- **Purpose:** Show which files import a file.
+- **Syntax:** `ctx dependents PATH`
+- **Arguments:** `PATH` is a file path relative to the current folder.
+- **Example:** `ctx dependents queue.py`
+- **Expected result:** `<- app.py` and `<- worker.py`.
+
+#### `ctx search`
+
+- **Purpose:** Find files and symbols by name. Requires an index.
+- **Syntax:** `ctx search QUERY [OPTIONS]`
+- **Arguments:** `QUERY` is one or more words, in quotes.
+
+| Option | Purpose |
+|---|---|
+| `--limit N` | Maximum results, 1 to 100. Default: 20. |
+| `--path PREFIX` | Only show paths that start with this text. |
+| `--explain` | Show the signals behind each score. |
+
+- **Example:** `ctx search "task queue" --limit 5`
+- **Expected result:** Ranked paths and symbols, each with a score, a reason and an
+  estimated size.
+
+### Prepare context
+
+#### `ctx pack`
+
+- **Purpose:** Build a context packet for a task. Requires an index.
+- **Syntax:** `ctx pack TASK [OPTIONS]`
+- **Arguments:** `TASK` describes what you want to do, in quotes.
+
+| Option | Purpose |
+|---|---|
+| `--max-files N` | Maximum files, 1 to 100. Default: 10. |
+| `--max-tokens N` | Maximum estimated tokens, at least 100. Default: 6000. |
+| `--json` | Print the full packet, including file contents. |
+| `--no-llm` | Local analysis only. This is already the default. |
+| `--hosted` | Also use the [configured hosted model](#optional-nvidia). |
+
+- **Example:** `ctx pack "Explain task processing" --max-files 5 --json`
+- **Expected result:** The selected files with scores and reasons. With `--json`, the
+  `assembled_context` field holds text you can give to an AI tool.
+
+Packets contain your source code. Review them before sharing.
+
+Files linked by imports can rank above direct matches, especially in larger projects.
+If a file you expect is missing, find it with `ctx search`.
+
+#### `ctx analyze`
+
+- **Purpose:** List the files and symbols most likely to matter for a task. Requires an index.
+- **Syntax:** `ctx analyze TASK [OPTIONS]`
+- **Arguments:** `TASK` describes what you want to do, in quotes.
+
+| Option | Purpose |
+|---|---|
+| `--limit N` | Maximum index matches to consider, 1 to 50. Default: 10. |
+| `--json` | Print JSON. |
+| `--hosted` | Ask the [configured hosted model](#optional-nvidia) instead. |
+
+- **Example:** `ctx analyze "explain the task queue"`
+- **Expected result:** Keywords, likely files, likely symbols and a confidence score. The
+  local version reports index matches; fields that need a model, such as domains, stay empty.
+
+#### `ctx mcp serve`
+
+- **Purpose:** Start the MCP server for the current repository.
+- **Syntax:** `ctx mcp serve`
+- **Example:** `ctx mcp serve`
+- **Expected result:** The process waits for an MCP client and prints nothing. You normally
+  let your coding tool start it. See the [MCP guide](docs/mcp.md).
+
+### Plan and review changes
+
+`agent-plan` and `agent propose` need the [optional NVIDIA setup](#optional-nvidia).
+Without it, they stop and tell you what to configure. None of these commands changes
+your source files.
+
+#### `ctx agent-plan`
+
+- **Purpose:** Ask the hosted model for a step-by-step plan.
+- **Syntax:** `ctx agent-plan TASK [OPTIONS]`
+- **Arguments:** `TASK` describes the change, in quotes.
+
+| Option | Purpose |
+|---|---|
+| `--max-files N` | Maximum files to send, 1 to 100. Default: 10. |
+| `--max-tokens N` | Maximum estimated tokens, 100 to 100000. Default: 6000. |
+| `--json` | Print JSON. |
+
+- **Example:** `ctx agent-plan "Add a retry to the task worker"`
+- **Expected result:** A summary, an objective and numbered steps. Plans that mention files
+  outside the packet are rejected.
+
+#### `ctx agent propose`
+
+- **Purpose:** Ask the hosted model for a patch to review. The patch is never applied.
+- **Syntax:** `ctx agent propose TASK [OPTIONS]`
+- **Arguments:** `TASK` describes the change, in quotes.
+
+| Option | Purpose |
+|---|---|
+| `--max-files N` | Maximum files, 1 to 20. Default: 10. |
+| `--max-tokens N` | Maximum estimated tokens, 100 to 100000. Default: 6000. |
+| `--output-dir PATH` | Save the patch in this folder inside the repository. |
+| `--filename NAME` | Name of the saved patch. Default: `proposal.patch`. |
+| `--json` | Print JSON. |
+
+- **Example:** `ctx agent propose "Add a retry" --output-dir proposals`
+- **Expected result:** A summary, the reasoning and the affected files. The patch is saved
+  only if you set `--output-dir`.
+
+#### `ctx agent validate`
+
+- **Purpose:** Check that a saved patch is well formed and stays inside the repository.
+  Works locally.
+- **Syntax:** `ctx agent validate PROPOSAL_FILE [OPTIONS]`
+- **Arguments:** `PROPOSAL_FILE` is a patch file inside the repository.
+
+| Option | Purpose |
+|---|---|
+| `--check NAME` | Request a check: `pytest` or `py_compile`. Repeat for both. |
+| `--path PATH` | The Python file for `py_compile`. |
+| `--execute` | Run the requested checks. Without it, they are reported as `not_run`. |
+| `--json` | Print JSON. |
+
+- **Example:** `ctx agent validate proposals/proposal.patch`
+- **Expected result:** `Validation: passed` or `Validation: failed`. Checks run against your
+  current files, not the patched version.
+
+#### `ctx provider status`
+
+- **Purpose:** Show whether a hosted model is configured. It makes no network request.
+- **Syntax:** `ctx provider status`
+- **Example:** `ctx provider status`
+- **Expected result:** `Provider: none (local only)`, or the NVIDIA model, the endpoint and
+  whether a key is set. The key is never shown.
+
+### Measure quality
+
+These commands are for people developing Context Hub. Their test questions are about
+Context Hub's own code, so run them in this repository, after `ctx index .`. See
+the [evaluation guide](docs/evaluation.md).
+
+These options are shared by the `eval` commands that list them:
+
+| Option | Purpose |
+|---|---|
+| `--json` | Print the report as JSON. |
+| `--output PATH` | Also save the report as JSON. |
+| `--dataset PATH` | Use your own question file. |
+| `--repository PATH` | Repository to evaluate. Default: the current folder. |
+| `--max-files N` | Maximum files per packet. Default: 10. |
+| `--max-tokens N` | Maximum estimated tokens per packet. Default: 6000. |
+| `--max-characters N` | Maximum characters per packet. Default: 24000. |
+
+#### `ctx benchmark-validate`
+
+- **Purpose:** Check that the search test questions match the code.
+- **Syntax:** `ctx benchmark-validate [--dataset PATH] [--repository PATH]`
+- **Example:** `ctx benchmark-validate`
+- **Expected result:** The number of questions, and whether every expected file and symbol exists.
+
+#### `ctx eval retrieval`
+
+- **Purpose:** Measure search accuracy.
+- **Syntax:** `ctx eval retrieval [--k N] [--dataset PATH] [--json] [--output PATH]`
+- **Options:** `--k` is how many top results to score. Repeat it for several values.
+  Default: 1, 3 and 5.
+- **Example:** `ctx eval retrieval --k 1 --k 5`
+- **Expected result:** Precision, recall and ranking scores.
+
+#### `ctx eval packets`
+
+- **Purpose:** Measure how well packets include the expected files.
+- **Syntax:** `ctx eval packets [--max-files N] [--max-tokens N] [--max-characters N] [--dataset PATH] [--json] [--output PATH]`
+- **Example:** `ctx eval packets --max-files 5`
+- **Expected result:** Coverage, token use and how often limits were respected.
+
+#### `ctx eval performance`
+
+- **Purpose:** Measure speed on temporary copies of a repository.
+- **Syntax:** `ctx eval performance [--repeats N] [--warmups N] [--repository PATH] [--max-files N] [--max-tokens N] [--max-characters N] [--dataset PATH] [--json] [--output PATH]`
+- **Options:** `--repeats` is the number of measured runs, default 3. `--warmups` is the
+  number of unmeasured runs first, default 1.
+- **Example:** `ctx eval performance --repeats 1 --warmups 0`
+- **Expected result:** Timings for indexing, search and packets.
+
+#### `ctx eval agent`
+
+- **Purpose:** Score saved plans and patches. It does not run a model.
+- **Syntax:** `ctx eval agent [--artifacts PATH] [--repository PATH] [--dataset PATH] [--json] [--output PATH]`
+- **Options:** `--artifacts` is a JSON file of results, keyed by task ID.
+- **Example:** `ctx eval agent`
+- **Expected result:** Scores per task. Tasks without results are listed as not provided.
+
+#### `ctx eval all`
+
+- **Purpose:** Run several evaluations and optionally fail below a threshold.
+- **Syntax:** `ctx eval all [OPTIONS]`
+
+| Option | Purpose |
+|---|---|
+| `--suite NAME` | `retrieval`, `packets`, `performance` or `agent`. Repeat to select several. Default: all. |
+| `--save-baseline PATH` | Save this report to compare with later. |
+| `--baseline PATH` | Compare with a saved report. |
+| `--min-retrieval-precision N` | Fail below this value, 0 to 1. |
+| `--min-packet-coverage N` | Fail below this value, 0 to 1. |
+| `--max-budget-violation-rate N` | Fail above this value, 0 to 1. |
+| `--max-latency-regression N` | Fail above this slowdown; `0.10` means 10%. Needs `--baseline`. |
+
+It also accepts `--k`, `--repeats`, `--warmups`, `--repository`, `--max-files`,
+`--max-tokens`, `--json` and `--output`, described above.
+
+- **Example:** `ctx eval all --suite retrieval --suite packets`
+- **Expected result:** A combined report. It exits with `1` if a suite or threshold fails.
+
+## Common workflows
+
+**Start using Context Hub in a project**
+
+```bash
+ctx init .
+ctx index .
+ctx status
 ```
 
-### Context and task analysis
+**Get to know an unfamiliar codebase**
 
-```text
-ctx pack TASK [--max-files N] [--max-tokens N] [--no-llm] [--json]
-ctx analyze TASK [--limit N] [--json]
+```bash
+ctx scan .
+ctx graph .
+ctx search "task" --limit 10
 ```
 
-`ctx pack` assembles a bounded context packet. `--no-llm` selects the local
-mock provider; without it, credentials may be required. `ctx analyze` retrieves
-repository evidence and requests structured task analysis from the selected
-provider. Neither command applies repository changes.
+**Look closely at one file**
 
-```bat
-uv run ctx pack "Trace repository indexing" --max-files 8 --max-tokens 4000 --no-llm
-uv run ctx analyze "Explain the project architecture, identify the main modules, and trace how data flows between them."
-uv run ctx analyze "Explain the project architecture" --json
+```bash
+ctx inspect worker.py
+ctx symbols worker.py
 ```
 
-### Provider and additional commands
+**Check what a change could affect**
 
-`ctx provider status` prints the selected provider, model, endpoint, and only
-whether its API key is configured. It makes no network request.
-
-```bat
-uv run ctx provider status
+```bash
+ctx deps worker.py
+ctx dependents queue.py
 ```
 
-The CLI also registers `ctx benchmark-validate`, `ctx agent-plan`, `ctx mcp
-serve`, `ctx agent propose`, `ctx agent validate`, and the evaluation commands
-`ctx eval retrieval`, `packets`, `performance`, `agent`, and `all`. Use their
-generated help for complete options; see [docs/cli.md](docs/cli.md),
-[docs/mcp.md](docs/mcp.md), and [docs/evaluation.md](docs/evaluation.md).
+**Prepare context for an AI coding tool**
 
-## NVIDIA Nemotron configuration
-
-In Windows Command Prompt:
-
-```bat
-set CONTEXT_HUB_PROVIDER=nvidia
-set NVIDIA_API_KEY=<set-outside-the-repository>
-set NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
-set NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
-set NVIDIA_REASONING_EFFORT=none
-uv run ctx provider status
-uv run ctx analyze "Explain the project architecture, identify the main modules, and trace how data flows between them."
+```bash
+ctx index .
+ctx analyze "explain the task queue"
+ctx pack "explain the task queue" --max-files 5 --json > packet.json
 ```
 
-The hosted route is `https://integrate.api.nvidia.com/v1/chat/completions`.
-The model ID must be the exact hosted identifier enabled for the NVIDIA API
-account; a public catalog listing does not guarantee account entitlement. The
-documented reasoning control supports `none`, `low`, and `high`; `none` is the
-ContextHub default for task analysis so output budget remains for user-facing
-JSON. `CONTEXT_HUB_MAX_TOKENS` controls the shared output budget.
+If your tool supports MCP, connect it once instead and let it ask for context itself.
+For example, with Claude Code:
 
-Nebius remains supported when explicitly selected:
-
-```bat
-set CONTEXT_HUB_PROVIDER=nebius
-set NEBIUS_API_KEY=<set-outside-the-repository>
-set NEBIUS_BASE_URL=https://api.tokenfactory.nebius.com/v1
-set NEBIUS_MODEL=nvidia/nemotron-3-super-120b-a12b
-uv run ctx provider status
+```bash
+claude mcp add --scope project contextHub -- ctx mcp serve
 ```
 
-Never place keys in the repository. Explicit NVIDIA selection never falls back
-to Nebius.
+## Architecture
 
-## Task analysis example
-
-A successful architecture task analysis identifies a task type such as
-`architecture_explanation`, domains covering software architecture, project
-structure, and data flow, likely files such as `docs/architecture.md` and
-modules under `src/context_hub/`, symbols such as `init_project`,
-`project_status`, and `data`, and required context such as package structure and
-imports. The example result has confidence `0.45`.
-
-This output identifies likely files, symbols, required context, and
-ambiguities. It is a structured retrieval/analysis aid, not necessarily a
-completed architecture explanation or a fully grounded answer.
-
-```bat
-uv run ctx analyze "Explain the project architecture, identify the main modules, and trace how data flows between them."
+```mermaid
+flowchart TD
+    CLI[CLI: cli.py] --> Scan
+    CLI --> Retrieval
+    CLI --> Packet
+    MCP[MCP server: mcp_server.py] --> Retrieval
+    MCP --> Packet
+    Files[Repository files] --> Scan[Scan and parse]
+    Scan --> Index[(SQLite index)]
+    Scan --> Graph[Import graph, in memory]
+    Index --> Retrieval[Retrieval]
+    Retrieval --> Packet[Context packet]
+    Graph --> Packet
+    Packet --> Output[Text, JSON or MCP response]
+    Packet -. only when requested .-> Hosted[Optional NVIDIA model]
 ```
 
-## Limitations and troubleshooting
+| Module | Responsibility |
+|---|---|
+| `cli.py` | Commands and output. |
+| `scanner.py`, `parsing.py`, `languages.py` | Find files; extract symbols and imports. |
+| `storage/` | Create and update the SQLite index. |
+| `graph.py` | Connect files, symbols and imports. |
+| `retrieval/` | Rank index entries for a query. |
+| `orchestration/` | Combine search and graph results into a packet within its limits. |
+| `analysis.py` | Summarize a task from index matches. |
+| `mcp_server.py` | Offer the same features to MCP clients. |
+| `agent_harness.py`, `proposals.py`, `validation.py` | Plans, patch proposals and patch checks. |
+| `providers/` | The optional NVIDIA connection. |
+| `evaluation.py` and related files | Quality and speed measurements. |
 
-- Python parsing uses the AST. Other supported languages use deterministic
-  regex parsing, so symbols/imports may be incomplete. Parse errors and
-  unresolved imports are retained as metadata.
-- Generated files, secrets, binary files, symlink escapes, ignored paths, and
-  excluded directories are not indexed. Rebuild stale local state with
-  `uv run ctx init .` and `uv run ctx index .`.
-- Search, inspection, graph commands, and `ctx pack --no-llm` are local.
-  Provider-backed analysis, ordinary packet building, planning, proposals, and
-  some MCP operations require credentials and network access.
-- NVIDIA `401` indicates authentication failure, `403` access denial, `404`
-  may indicate a model/endpoint mismatch or account entitlement, `429` rate or
-  quota limiting, and `5xx` an upstream failure. Check exact model and endpoint
-  values; ContextHub does not switch providers automatically.
-- A successful HTTP response can still be unusable if it returns only reasoning,
-  requests unsupported tool execution, is refused, or exhausts its output
-  limit. ContextHub reports these conditions rather than substituting private
-  reasoning or fabricating task-analysis fields.
-- Embeddings, vector databases, guaranteed answer grounding, exact model-token
-  savings, and semantic correctness guarantees are not implemented.
+`ctx index` scans the files and saves what it finds. `ctx pack` searches that index,
+follows imports to add related files, then reads the best matches until it reaches your
+limits. More detail is in the [architecture guide](docs/architecture.md).
 
-Start diagnostics with:
+## Configuration
 
-```bat
-uv run ctx provider status
-uv run ctx analyze "Explain the project architecture" --json
+There is nothing to configure for local use. Size limits are command options, and all
+data stays in `.context-hub/`.
+
+Files matched by simple `.gitignore` entries, such as `build/` or `notes.txt`, are
+skipped. Wildcard patterns such as `*.log` are not supported yet.
+
+### Optional NVIDIA
+
+Only `agent-plan`, `agent propose` and the `--hosted` option use a hosted model. Setting
+a key alone does not enable it; you must also choose the provider.
+
+Windows (PowerShell):
+
+```powershell
+$env:CONTEXT_HUB_PROVIDER = "nvidia"
+$env:NVIDIA_API_KEY = "<your key>"
+ctx provider status
 ```
 
-## Development and testing
+Linux and macOS:
 
-Install the locked environment and run the configured test suite:
+```bash
+export CONTEXT_HUB_PROVIDER=nvidia
+export NVIDIA_API_KEY="<your key>"
+ctx provider status
+```
 
-```bat
+`agent-plan` and `agent propose` send the contents of selected files to NVIDIA.
+`--hosted` sends your task with file paths, symbol names and scores, not file contents.
+Other settings are in the [provider guide](docs/providers.md).
+
+Nebius is no longer supported. You can delete any `NEBIUS_*` variables.
+
+## Troubleshooting
+
+| Problem | Solution |
+|---|---|
+| `ctx` is not found | Run `uv tool update-shell`, then open a new terminal. |
+| `No Context Hub index found` | Run `ctx index .` in the root of the repository. |
+| `File not found or ignored` | Use a path relative to the current folder. Ignored and secret-looking files are not available. |
+| Search misses new code | Run `ctx index .` again. |
+| `pack` is slow | Large repositories can take several seconds, because `pack` re-reads the code each time. |
+| Search finds nothing | Use words from file, class or function names. |
+| `This command needs a hosted model` | The command needs [NVIDIA](#optional-nvidia). `pack` and `analyze` work without it. |
+| An import is not matched to a file | Absolute imports in projects with a `src/` folder are not matched yet. |
+
+There is more in the [troubleshooting guide](docs/troubleshooting.md).
+
+## Development
+
+```bash
+git clone https://github.com/kr1shnav/ContextHub.git
+cd ContextHub
 uv sync
-uv run --locked --with pytest==8.3.5 pytest
+uv run ctx --help
 ```
 
-Tests use mocked HTTP transports for provider behavior; live API keys are not
-required. Keep credentials outside tracked files.
+Before sending a change, run:
 
-## Roadmap
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format .
+```
 
-Future work may include broader grammar-backed parsing, richer dependency
-resolution, additional provider response modes, and deeper agent integrations.
-These are roadmap items, not shipped functionality.
+To contribute, create a branch, keep each commit to one change, add tests, and open a
+pull request against `master`. See the [contributing guide](docs/contributing.md).
 
-## Related documentation
+## License
 
-- [Architecture and data flow](docs/architecture.md)
-- [CLI reference](docs/cli.md)
-- [Provider configuration](docs/providers.md)
-- [MCP setup and tools](docs/mcp.md)
-- [Evaluation and benchmarks](docs/evaluation.md)
-- [Troubleshooting](docs/troubleshooting.md)
-- [Contributing](docs/contributing.md)
+Context Hub is available under the [MIT License](LICENSE).
