@@ -149,3 +149,12 @@ def test_excerpt_uses_following_symbol_when_the_end_is_unknown(tmp_path: Path):
     item = _pack(tmp_path, "open dialog", max_tokens=500).files[0]
     assert item.metadata["excerpt_lines"] == [[1, 3]]
     assert "show();" in item.content
+
+
+def test_token_limit_above_the_default_is_honored(tmp_path: Path):
+    body = "def report():\n" + "    value = 'some report text'\n" * 1000
+    (tmp_path / "report.py").write_text(body)
+    packet = _pack(tmp_path, "report", max_tokens=20000)
+    assert packet.files[0].content == body
+    limited = _pack(tmp_path, "report", max_tokens=20000, max_characters=4000)
+    assert limited.statistics.estimated_tokens <= 1000

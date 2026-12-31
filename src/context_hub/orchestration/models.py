@@ -37,7 +37,7 @@ class ContextEvidence(BaseModel):
 class ContextBudget(BaseModel):
     max_files: int = 10
     max_tokens: int = 6000
-    max_characters: int = 24000
+    max_characters: int | None = None  # No separate limit unless set.
     max_graph_hops: int = 2
     max_refinement_cycles: int = 1
 

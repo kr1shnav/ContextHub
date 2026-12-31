@@ -247,6 +247,8 @@ def _apply_reasoning(evidence, reasoning, paths, priority_paths=()):
 
 
 def _token_limit(budget: ContextBudget) -> int:
+    if budget.max_characters is None:
+        return budget.max_tokens
     return min(budget.max_tokens, budget.max_characters // 4)
 
 
