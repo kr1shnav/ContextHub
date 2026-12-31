@@ -19,7 +19,7 @@ from .mcp_server import (
     _validate_relative_path,
 )
 from .orchestration import ContextBudget, ContextOrchestrator
-from .providers import LLMProvider, ProviderError, get_provider
+from .providers import LLMProvider, MockProvider, ProviderError
 from .providers.config import ProviderSettings
 from .retrieval import RetrievalEngine, RetrievalQuery
 from .scanner import scan_repository
@@ -271,7 +271,7 @@ class ToolExecutor:
         return {"path": relative, "dependencies": dependencies}
 
     def _packet(self, task: str, max_files: int, max_tokens: int) -> dict[str, Any]:
-        provider = self.provider or get_provider()
+        provider = self.provider or MockProvider()
         _index_path(self.root)
         packet = ContextOrchestrator(
             self.root,

@@ -9,6 +9,7 @@ class ProviderError(RuntimeError):
 
 class LLMProvider(ABC):
     name = "unknown"
+    hosted = True
 
     @abstractmethod
     def generate(self, request: GenerationRequest) -> GenerationResponse:

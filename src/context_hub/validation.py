@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .mcp_server import _safe_repository_file
 from .proposals import ChangeProposal, ProposalGenerator, ProposalLimits
+from .providers.config import ProviderSettings
 
 _SECRET_ASSIGNMENT = re.compile(
     r"(?im)(\b(?:[a-z0-9]+[_-])?(?:api[_-]?key|access[_-]?key|secret|password|token)\b\s*[:=]\s*)([\"']?)[^\s\"']+"
@@ -83,7 +84,12 @@ class ProposalValidator:
         proposal_id = hashlib.sha256(proposal.model_dump_json().encode()).hexdigest()[:16]
         static: list[str] = []
         try:
-            generator = ProposalGenerator(self.root, provider=_NoProvider(), limits=self.limits)
+            generator = ProposalGenerator(
+                self.root,
+                provider=_NoProvider(),
+                settings=ProviderSettings(),
+                limits=self.limits,
+            )
             generator._validate(proposal, _EvidencePacket(proposal))
             static.append(
                 "Patch structure, target paths, repository boundaries, and configured limits are valid."

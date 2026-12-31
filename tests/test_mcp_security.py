@@ -114,7 +114,6 @@ def test_packet_serializer_redacts_secrets_and_recomputes_statistics(tmp_path: P
             return Packet()
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", Orchestrator)
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", lambda: object())
     response = server.tools["build_context_packet"]("task")
     content = response["files"][0]["content"]
     assert "super-secret" not in content and "abc123" not in content
@@ -122,19 +121,17 @@ def test_packet_serializer_redacts_secrets_and_recomputes_statistics(tmp_path: P
     assert response["statistics"]["estimated_tokens"] == 99
 
 
-def test_provider_error_is_safe_and_does_not_log_secret(tmp_path: Path, monkeypatch, caplog):
+def test_packet_error_is_safe_and_does_not_log_secret(tmp_path: Path, monkeypatch, caplog):
     server = make_server(tmp_path)
     index = tmp_path / ".context-hub"
     index.mkdir()
     (index / "index.db").write_bytes(b"placeholder")
 
-    from context_hub.providers import ProviderError
+    def fail(*args, **kwargs):
+        raise RuntimeError("API_KEY=super-secret")
 
-    monkeypatch.setattr(
-        "context_hub.mcp_server.get_provider",
-        lambda: (_ for _ in ()).throw(ProviderError("API_KEY=super-secret")),
-    )
-    with pytest.raises(RuntimeError, match="Context provider unavailable") as error:
+    monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", fail)
+    with pytest.raises(RuntimeError, match="Context packet could not be built") as error:
         server.tools["build_context_packet"]("task")
     assert "super-secret" not in str(error.value)
     assert "super-secret" not in caplog.text
@@ -154,6 +151,5 @@ def test_malformed_packet_response_is_safe_error(tmp_path: Path, monkeypatch):
             return object()
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", BrokenOrchestrator)
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", lambda: object())
     with pytest.raises(RuntimeError, match="malformed data"):
         server.tools["build_context_packet"]("task")

@@ -11,7 +11,7 @@ from rich.table import Table
 from . import __version__
 from .agent_evaluation import AgentTaskDataset, evaluate_agent_dataset, render_agent_summary
 from .agent_harness import AgentHarness, AgentTask
-from .analysis import analyze_task
+from .analysis import analyze_locally, analyze_task
 from .benchmark import load_dataset, summarize, verify_expected_evidence
 from .evaluation import evaluate_dataset, index_metadata, render_summary
 from .graph import build_code_graph
@@ -39,6 +39,16 @@ app.add_typer(mcp_app)
 app.add_typer(agent_app)
 app.add_typer(eval_app)
 console = Console()
+HOSTED_HELP = "Send the task and matching repository context to the configured hosted model."
+
+
+def _require_index() -> Path:
+    """Return the current repository's index path, or exit with instructions."""
+    database_path = Path.cwd() / ".context-hub" / "index.db"
+    if not database_path.is_file():
+        console.print("No Context Hub index found. Run `ctx index` first.")
+        raise typer.Exit(code=1)
+    return database_path
 
 
 @mcp_app.command("serve")
@@ -230,10 +240,7 @@ def search(
     explain: Annotated[bool, typer.Option("--explain", help="Show score explanations.")] = False,
 ) -> None:
     """Search indexed repository context using lexical and graph signals."""
-    database_path = Path.cwd() / ".context-hub" / "index.db"
-    if not database_path.is_file():
-        console.print("No Context Hub index found. Run `ctx index` first.")
-        raise typer.Exit(code=1)
+    database_path = _require_index()
     results = RetrievalEngine(database_path).search(RetrievalQuery(task=query, max_results=limit))
     if path:
         results = [result for result in results if result.path.startswith(path)]
@@ -293,10 +300,7 @@ def eval_retrieval(
 ) -> None:
     """Evaluate retrieval against the offline benchmark dataset."""
     root = Path.cwd()
-    database_path = root / ".context-hub" / "index.db"
-    if not database_path.is_file():
-        console.print("No Context Hub index found. Run `ctx index` first.")
-        raise typer.Exit(code=1)
+    database_path = _require_index()
     try:
         loaded = load_dataset(dataset)
         errors = verify_expected_evidence(loaded, root)
@@ -336,10 +340,7 @@ def eval_packets(
 ) -> None:
     """Evaluate actual context packets against the offline benchmark dataset."""
     root = Path.cwd()
-    database_path = root / ".context-hub" / "index.db"
-    if not database_path.is_file():
-        console.print("No Context Hub index found. Run `ctx index` first.")
-        raise typer.Exit(code=1)
+    database_path = _require_index()
     try:
         loaded = load_dataset(dataset)
         errors = verify_expected_evidence(loaded, root)
@@ -564,14 +565,23 @@ def provider_status() -> None:
 def analyze(
     task: Annotated[str, typer.Argument(help="Developer task to analyze.")],
     limit: Annotated[int, typer.Option("--limit", min=1, max=50)] = 10,
-    json_output: Annotated[bool, typer.Option("--json")] = False,
+    hosted: Annotated[bool, typer.Option("--hosted", help=HOSTED_HELP)] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON.")
+    ] = False,
 ) -> None:
-    """Analyze a developer task with repository metadata and the configured provider."""
+    """Find the files and symbols most relevant to a task, using the local index."""
     try:
-        settings = ProviderSettings.from_env()
-        result = analyze_task(
-            task, get_provider(settings), Path.cwd(), settings=settings, limit=limit
-        )
+        if hosted:
+            settings = ProviderSettings.from_env()
+            provider = get_provider(settings)
+            _require_index()
+            result = analyze_task(task, provider, Path.cwd(), settings=settings, limit=limit)
+        else:
+            _require_index()
+            result = analyze_locally(task, Path.cwd(), limit=limit)
+    except typer.Exit:
+        raise
     except Exception as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc
@@ -591,20 +601,26 @@ def pack(
     max_tokens: Annotated[int, typer.Option("--max-tokens", min=100)] = 6000,
     no_llm: Annotated[
         bool,
-        typer.Option("--no-llm", help="Use deterministic local analysis without an API provider."),
+        typer.Option("--no-llm", help="Local analysis only. This is the default."),
     ] = False,
-    json_output: Annotated[bool, typer.Option("--json")] = False,
+    hosted: Annotated[bool, typer.Option("--hosted", help=HOSTED_HELP)] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON.")
+    ] = False,
 ) -> None:
     """Assemble a bounded, evidence-backed context packet."""
     try:
-        settings = ProviderSettings.from_env()
-        provider = MockProvider() if no_llm else get_provider(settings)
+        if hosted and no_llm:
+            raise ValueError("Use either --hosted or --no-llm, not both.")
+        provider = get_provider() if hosted else MockProvider()
+        _require_index()
         packet = ContextOrchestrator(
             Path.cwd(),
             provider,
-            settings=settings,
             budget=ContextBudget(max_files=max_files, max_tokens=max_tokens),
         ).build(task)
+    except typer.Exit:
+        raise
     except Exception as exc:
         console.print(f"[red]{exc}[/red]")
         raise typer.Exit(code=1) from exc

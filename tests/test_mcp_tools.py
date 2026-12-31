@@ -124,11 +124,11 @@ def test_build_context_packet_returns_bounded_structured_evidence(tmp_path, monk
             return Packet()
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", FakeOrchestrator)
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", lambda: "mock-provider")
     response = server.tools["build_context_packet"]("explain run", max_files=2, max_tokens=300)
     assert response["selected_paths"] == ["app.py"]
     assert response["selected_symbols"] == ["run"]
     assert response["statistics"]["estimated_tokens"] == 12
+    assert calls["provider"].hosted is False
     assert calls["budget"].max_files == 2
     assert calls["budget"].max_tokens == 300
 
@@ -150,22 +150,6 @@ def test_build_context_packet_validates_arguments(tmp_path, argument, value):
         server.tools["build_context_packet"](**kwargs)
 
 
-def test_build_context_packet_reports_provider_failure(tmp_path, monkeypatch):
-    server = make_server(tmp_path)
-    index = tmp_path / ".context-hub"
-    index.mkdir()
-    (index / "index.db").write_bytes(b"placeholder")
-
-    def fail():
-        from context_hub.providers import ProviderError
-
-        raise ProviderError("provider is not configured")
-
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", fail)
-    with pytest.raises(RuntimeError, match="Context provider unavailable"):
-        server.tools["build_context_packet"]("explain run")
-
-
 def test_build_context_packet_reports_orchestration_failure(tmp_path, monkeypatch):
     server = make_server(tmp_path)
     index = tmp_path / ".context-hub"
@@ -180,6 +164,5 @@ def test_build_context_packet_reports_orchestration_failure(tmp_path, monkeypatc
             raise RuntimeError("index read failed")
 
     monkeypatch.setattr("context_hub.mcp_server.ContextOrchestrator", BrokenOrchestrator)
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", lambda: "mock-provider")
     with pytest.raises(RuntimeError, match="Context packet could not be built"):
         server.tools["build_context_packet"]("explain run")

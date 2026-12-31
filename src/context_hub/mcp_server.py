@@ -7,7 +7,7 @@ from typing import Any
 
 from .graph import build_code_graph
 from .orchestration import ContextBudget, ContextOrchestrator
-from .providers import ProviderError, get_provider
+from .providers import MockProvider
 from .retrieval import RetrievalEngine, RetrievalQuery
 from .scanner import scan_repository
 
@@ -253,7 +253,7 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
     def build_context_packet(
         task: str, max_files: int = 10, max_tokens: int = 6000
     ) -> dict[str, object]:
-        """Assemble bounded repository context for a coding task."""
+        """Assemble bounded repository context for a coding task, locally."""
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task must be a non-empty string")
         if (
@@ -272,14 +272,9 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
         try:
             packet = ContextOrchestrator(
                 repository_root,
-                get_provider(),
+                MockProvider(),
                 budget=ContextBudget(max_files=max_files, max_tokens=max_tokens),
             ).build(task)
-        except ProviderError as exc:
-            _safe_failure("build_context_packet", exc)
-            raise RuntimeError(
-                "Context provider unavailable; configure the provider in the launching environment"
-            ) from exc
         except (OSError, RuntimeError) as exc:
             _safe_failure("build_context_packet", exc)
             raise RuntimeError(

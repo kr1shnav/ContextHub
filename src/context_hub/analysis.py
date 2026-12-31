@@ -11,6 +11,23 @@ from .providers.config import ProviderSettings
 from .providers.models import GenerationRequest
 from .providers.prompts import SYSTEM_PROMPT, analysis_prompt
 from .retrieval import RetrievalEngine, RetrievalQuery
+from .retrieval.query import normalize_query
+
+
+def analyze_locally(task: str, root: Path, limit: int = 10) -> TaskAnalysis:
+    """Summarize index matches for a task without using a model."""
+    database = root / ".context-hub" / "index.db"
+    results = RetrievalEngine(database).search(RetrievalQuery(task=task, max_results=limit))
+    return TaskAnalysis(
+        task=task,
+        task_type="unclassified",
+        keywords=normalize_query(task),
+        likely_files=list(dict.fromkeys(result.path for result in results)),
+        likely_symbols=list(dict.fromkeys(result.symbol for result in results if result.symbol)),
+        ambiguities=[] if results else ["No indexed files matched this task."],
+        confidence=results[0].score if results else 0.0,
+        reasoning="Based on local index matches; no model was used.",
+    )
 
 
 def analyze_task(

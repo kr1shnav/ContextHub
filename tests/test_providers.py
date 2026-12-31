@@ -402,7 +402,7 @@ def test_provider_status_uses_selected_provider_without_network(monkeypatch):
 def test_analyze_explicit_nvidia_missing_key_does_not_fall_back(monkeypatch):
     monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    result = CliRunner().invoke(app, ["analyze", "Explain the architecture"])
+    result = CliRunner().invoke(app, ["analyze", "Explain the architecture", "--hosted"])
     assert result.exit_code == 1
     assert "NVIDIA API key is not configured" in result.stdout
 

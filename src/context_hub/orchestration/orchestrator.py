@@ -28,7 +28,10 @@ class ContextOrchestrator:
         self.root = root.resolve()
         self.provider = provider
         self.budget = budget or ContextBudget()
-        self.settings = settings or ProviderSettings.from_env()
+        # Local packets must not depend on hosted-provider environment variables.
+        self.settings = settings or (
+            ProviderSettings.from_env() if getattr(provider, "hosted", True) else ProviderSettings()
+        )
 
     def build(self, task: str, *, limit: int = 20) -> ContextPacket:
         # Keep the analysis prompt bounded like `ctx analyze`; the larger limit
