@@ -121,7 +121,7 @@ class ToolExecutor:
             args = definition.input_model.model_validate(request.arguments)
             sanitized = self._sanitize_args(args.model_dump(mode="json"))
             with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(definition.handler, **sanitized)
+                future = pool.submit(definition.handler, **args.model_dump())
                 output = future.result(timeout=self.timeout_seconds)
             bounded = self._bound_output(output)
             result = ToolResult(
