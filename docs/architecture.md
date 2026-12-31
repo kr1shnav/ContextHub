@@ -30,13 +30,19 @@ paths, symbols, scores, signals, reasons, and estimated tokens.
 
 ## Context packet assembly
 
-`ContextOrchestrator.build(task)` combines provider task analysis, indexed
-retrieval, repository scanning, graph expansion, evidence prioritization, and
-budgeting. The final `ContextPacket` contains only safe files that fit the
+`ContextOrchestrator.build(task)` combines task analysis, indexed retrieval,
+repository scanning, graph expansion, evidence prioritization, and budgeting. The final `ContextPacket` contains only safe files that fit the
 configured `ContextBudget`; its `ContextStatistics` reports selected files and
 estimated tokens. `context_plan.candidate_paths` are candidates, not delivered
-evidence. `ctx pack --no-llm` uses `MockProvider`; normal packet analysis uses
-the configured provider.
+evidence. `ctx pack` and MCP use the offline `MockProvider`, so selection relies on
+retrieval and the import graph. `ctx pack --hosted` uses NVIDIA for the analysis.
+
+Files reached through the import graph score 0.55 at one step, which is above many
+direct matches. In a highly connected repository, connected files can therefore take
+the place of direct matches.
+
+`ctx analyze` calls `analyze_locally()`, which summarizes index matches without a
+model. `ctx analyze --hosted` calls `analyze_task()` with NVIDIA.
 
 ## MCP boundary
 
@@ -49,7 +55,7 @@ transport is stdio.
 
 ## Agent harness
 
-`AgentHarness` is planning-only. It builds a packet, asks the configured
+`AgentHarness` is planning-only. It builds a packet, asks the hosted
 provider for validated `AgentModelResult` or `RepositoryPlan` data, bounds
 iterations, and returns `AgentOutcome`/`RepositoryPlan`. `ToolExecutor` exposes
 only bounded read-only search, inspect, dependency, and packet tools. It cannot

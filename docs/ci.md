@@ -3,11 +3,12 @@
 The repository’s primary branch is `master`. `.github/workflows/ci.yml` runs on
 pushes to `master` and on pull requests targeting `master`.
 
-The workflow has three required jobs:
+The workflow has four required jobs:
 
 - Tests on Ubuntu for Python 3.12, 3.13, and 3.14, matching the package’s
   declared `requires-python = ">=3.12"` support floor. Dependencies are
   installed with the committed `uv.lock` using `uv sync --locked`.
+- Ruff lint and format checks, using the configuration in `pyproject.toml`.
 - A package build on Python 3.12 using the configured Hatchling backend through
   `uv build`.
 - A pinned `pip-audit` dependency audit against the locked environment. No
@@ -15,15 +16,16 @@ The workflow has three required jobs:
   service by this check. GitHub’s repository-level secret scanning remains
   complementary when enabled for the repository.
 
-There is no configured lint, formatter, or type checker in this project, so CI
-does not introduce a new opinionated tool in this phase. Required jobs have no
+There is no configured type checker. Required jobs have no
 `continue-on-error`; a failed test, build, or audit fails the workflow.
 
 To reproduce the checks locally:
 
 ```bash
 uv sync --locked
-uv run --locked --with pytest==8.3.5 pytest
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ruff format --check .
 uv build
 uv run --locked --with pip-audit==2.9.0 pip-audit --strict
 ```

@@ -1,37 +1,24 @@
 # Context Hub with MCP coding clients
 
-Context Hub provides a local MCP server over stdio. Start it with the same
-command used by the CLI:
+Context Hub includes a local MCP server that communicates over standard input and
+output. Install `ctx` as described in the [README](../README.md#installation), then
+create the index in the repository you want to explore:
 
 ```bash
-uv run ctx mcp serve
+ctx init .
+ctx index .
 ```
 
-Run that command from the repository you want Context Hub to inspect. Before
-using `search_context` or `build_context_packet`, create the local index:
+Your MCP client starts the server with this command, from the root of that repository:
 
 ```bash
-uv run ctx init
-uv run ctx index
+ctx mcp serve
 ```
 
-The server starts without a provider API key. `build_context_packet` uses the
-configured provider, so set provider variables in the environment of the
-client process. For example, configure the provider without placing a secret
-in a tracked file:
+From a Context Hub development checkout, use `uv run ctx mcp serve` instead.
 
-```bash
-# PowerShell
-$env:CONTEXT_HUB_PROVIDER = "nebius"
-$env:NEBIUS_API_KEY = "<set-this-outside-the-repository>"
-
-# POSIX shell
-export CONTEXT_HUB_PROVIDER=nebius
-export NEBIUS_API_KEY="<set-this-outside-the-repository>"
-```
-
-Do not commit populated environment files or API keys. The provider is not
-needed for `search_context`, `inspect_file`, or `get_dependencies`.
+All four tools run locally. They need no API key and never contact a hosted model,
+even when the optional NVIDIA provider is configured.
 
 ## Security boundaries
 
@@ -59,18 +46,15 @@ explicit:
   "servers": {
     "contextHub": {
       "type": "stdio",
-      "command": "uv",
-      "args": ["run", "ctx", "mcp", "serve"],
+      "command": "ctx",
+      "args": ["mcp", "serve"],
       "cwd": "${workspaceFolder}"
     }
   }
 }
 ```
 
-The `${workspaceFolder}` value is a VS Code variable. Keep provider variables
-in the environment that launches VS Code, or use the VS Code-specific secret
-input/env mechanisms documented by VS Code rather than putting a key in this
-file. This example has not been runtime-tested against a VS Code installation;
+The `${workspaceFolder}` value is a VS Code variable. This example has not been runtime-tested against a VS Code installation;
 it follows the documented VS Code stdio schema.
 
 ## Claude Code project configuration
@@ -79,7 +63,7 @@ Claude Code documents project-scoped `.mcp.json` with a top-level `mcpServers`
 object. From the repository root, add the server with:
 
 ```bash
-claude mcp add --scope project contextHub -- uv run ctx mcp serve
+claude mcp add --scope project contextHub -- ctx mcp serve
 ```
 
 The resulting shape is:
@@ -88,8 +72,8 @@ The resulting shape is:
 {
   "mcpServers": {
     "contextHub": {
-      "command": "uv",
-      "args": ["run", "ctx", "mcp", "serve"]
+      "command": "ctx",
+      "args": ["mcp", "serve"]
     }
   }
 }
@@ -125,18 +109,15 @@ tools. A practical repository workflow is:
 
 Tool behavior is read-only from the MCP client’s perspective. File paths are
 repository-relative, and the server does not return API keys or unrelated
-files. `search_context` and `build_context_packet` require `uv run ctx index`;
+files. `search_context` and `build_context_packet` require `ctx index`;
 the inspection and dependency tools scan the repository directly.
 
 ## Troubleshooting
 
-- If the server will not start, run `uv sync` and verify `uv run ctx mcp serve`
+- If the server will not start, check that `ctx --help` works, then run `ctx mcp serve`
   from the target repository.
-- If search or packet building reports an unavailable index, run `uv run ctx
-  init` followed by `uv run ctx index` in that repository.
-- If packet building reports an unavailable provider, set the provider and API
-  key in the environment inherited by the client process. Never put the key
-  in `.vscode/mcp.json`, `.mcp.json`, or version control.
+- If search or packet building reports an unavailable index, run `ctx init .`
+  followed by `ctx index .` in that repository.
 - If a client reports no tools, restart or refresh its MCP connection and
   inspect the client’s server output/log view. Client-specific runtime
   behavior has not been tested by this project.

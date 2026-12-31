@@ -1,65 +1,66 @@
-# Provider configuration
+# Optional NVIDIA provider
 
-`ProviderSettings.from_env()` selects a provider from
-`CONTEXT_HUB_PROVIDER`, defaulting to `nebius`. The factory supports `nebius`
-and `nvidia`; an unsupported value raises `ProviderError`.
+Context Hub works locally and does not need a provider. NVIDIA is the only hosted
+provider, and it is off by default.
 
-| Provider | API key | Default model | Default endpoint |
-|---|---|---|---|
-| `nebius` | `NEBIUS_API_KEY` | `nvidia/nemotron-3-super-120b-a12b` | `https://api.tokenfactory.nebius.com/v1` |
-| `nvidia` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | `https://integrate.api.nvidia.com/v1` |
+## What uses it
 
-Override provider-specific model and URL with `NEBIUS_MODEL`/
-`NEBIUS_BASE_URL` or `NVIDIA_MODEL`/`NVIDIA_BASE_URL`. General settings are
-`CONTEXT_HUB_TIMEOUT`, `CONTEXT_HUB_TEMPERATURE`, `CONTEXT_HUB_MAX_TOKENS`,
-`CONTEXT_HUB_MAX_CONTEXT_CHARS`, and `CONTEXT_HUB_RETRIES`.
+| Command | Uses NVIDIA | Sent to NVIDIA |
+|---|---|---|
+| `ctx agent-plan`, `ctx agent propose` | Always; they stop with instructions if it is not configured | The task and the contents of selected files |
+| `ctx pack --hosted`, `ctx analyze --hosted` | Only with `--hosted` | The task, file paths, symbol names and scores |
+| Everything else, including MCP | Never | Nothing |
 
-The HTTP providers send JSON chat-completion requests and require the matching
-API key. Missing keys raise a provider error when generation is attempted;
-they are not needed for indexing, retrieval, inspection, graph operations,
-proposal structural validation, or `ctx pack --no-llm`. Keep keys in the
-process environment or a secret manager, never in the repository. `ctx provider
-status` reports only `configured` or `missing` for the key.
+## Turn it on
 
-## NVIDIA API Catalog (Windows)
+Both variables are required. A key alone does not enable the provider.
 
-In Command Prompt, select NVIDIA explicitly and set the endpoint, model, and
-key in the current shell:
-
-```bat
-set CONTEXT_HUB_PROVIDER=nvidia
-set NVIDIA_API_KEY=your-nvidia-api-key
-set NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
-set NVIDIA_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
-uv run ctx provider status
-uv run ctx analyze "Explain the project architecture, identify the main modules, and trace how data flows between them."
-```
-
-In PowerShell:
+PowerShell:
 
 ```powershell
 $env:CONTEXT_HUB_PROVIDER = "nvidia"
-$env:NVIDIA_API_KEY = "your-nvidia-api-key"
-$env:NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-$env:NVIDIA_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
-$env:NVIDIA_REASONING_EFFORT = "none"
-uv run ctx provider status
-uv run ctx analyze "Explain the project architecture, identify the main modules, and trace how data flows between them."
+$env:NVIDIA_API_KEY = "<your key>"
+ctx provider status
 ```
 
-`ctx provider status` is local-only and prints the selected provider, model,
-endpoint, and only whether the selected provider's key is configured. If the
-key is missing, analysis stops with an NVIDIA-specific diagnostic and makes no
-request. Nebius remains available by setting `CONTEXT_HUB_PROVIDER=nebius`,
-`NEBIUS_API_KEY`, and optionally `NEBIUS_BASE_URL` and `NEBIUS_MODEL`.
+Linux and macOS:
 
-For Nemotron models that support NVIDIA's documented reasoning control,
-`NVIDIA_REASONING_EFFORT=none` disables hidden reasoning tokens and leaves the
-output budget for user-facing task-analysis JSON. `low` and `high` are also
-available; increase `CONTEXT_HUB_MAX_TOKENS` when using reasoning modes.
+```bash
+export CONTEXT_HUB_PROVIDER=nvidia
+export NVIDIA_API_KEY="<your key>"
+ctx provider status
+```
 
-If NVIDIA returns `Function ... Not found for account`, the endpoint is
-reachable, but the account-scoped 404 may reflect model availability,
-entitlement, or an endpoint/model mismatch. Confirm the exact `NVIDIA_MODEL`,
-the `NVIDIA_BASE_URL`, and that the model is enabled for the account. This is
-different from a missing key or a network failure.
+`ctx provider status` makes no network request and never shows the key. To turn the
+provider off, unset `CONTEXT_HUB_PROVIDER`. Never store keys in the repository.
+
+## Settings
+
+These apply only when the provider is on.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `NVIDIA_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Model ID, exactly as NVIDIA lists it |
+| `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | API address |
+| `NVIDIA_REASONING_EFFORT` | `none` | `none`, `low` or `high` |
+| `CONTEXT_HUB_TIMEOUT` | `60` | Seconds to wait for a response |
+| `CONTEXT_HUB_RETRIES` | `2` | Retries after temporary failures, 0 to 5 |
+| `CONTEXT_HUB_TEMPERATURE` | `0` | Output randomness, 0 to 2 |
+| `CONTEXT_HUB_MAX_TOKENS` | `800` | Maximum length of the answer |
+| `CONTEXT_HUB_MAX_CONTEXT_CHARS` | `12000` | Maximum characters of context sent |
+
+Plans and patches are longer than an analysis. If an answer is cut off, raise
+`CONTEXT_HUB_MAX_TOKENS`, especially with `low` or `high` reasoning.
+
+## Errors
+
+| Error | Meaning |
+|---|---|
+| `This command needs a hosted model` | `CONTEXT_HUB_PROVIDER` is not set. |
+| `NVIDIA API key is not configured` | `NVIDIA_API_KEY` is not set. |
+| `Unsupported provider` | `CONTEXT_HUB_PROVIDER` is not `nvidia`. |
+| HTTP 401 or 403 | The key was rejected, or your account cannot use the model. |
+| HTTP 404 | The model ID or address is wrong, or the model is not enabled for your account. |
+| HTTP 429 | You reached a rate limit or quota. |
+
+Context Hub never switches to another provider or model by itself.

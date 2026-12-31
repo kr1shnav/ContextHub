@@ -41,7 +41,7 @@ Use a repository root selected by the operator, keep provider credentials in env
 From the repository root:
 
 ```text
-uv run --locked --with pytest==8.3.5 pytest tests/test_security_audit.py tests/test_mcp_security.py tests/test_validation.py tests/test_providers.py
+uv run --locked pytest tests/test_security_audit.py tests/test_mcp_security.py tests/test_validation.py tests/test_providers.py
 ```
 
 The command was not runnable in the audit environment because `uv` could not initialize its configured cache. It is recorded here as the intended reproducible check, not as an observed pass.

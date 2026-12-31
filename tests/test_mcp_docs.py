@@ -15,4 +15,3 @@ def test_mcp_documentation_contains_no_real_secret_placeholder_values():
     documentation = (Path(__file__).parents[1] / "docs" / "mcp.md").read_text(encoding="utf-8")
     assert "sk-" not in documentation
     assert "Bearer " not in documentation
-    assert "<set-this-outside-the-repository>" in documentation

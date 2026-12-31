@@ -16,7 +16,7 @@ From a clean checkout with Python 3.12+ and `uv`:
 uv sync --locked
 uv build
 python -m zipfile -l dist/context_hub-*.whl
-tar -tf dist/context-hub-*.tar.gz
+tar -tf dist/context_hub-*.tar.gz
 ```
 
 The wheel should contain the `context_hub` package and generated metadata,
