@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from context_hub.cli import app
 from context_hub.orchestration.models import ContextEvidence
 from context_hub.proposals import (
     ChangeProposal,
@@ -90,3 +92,8 @@ def test_limits_and_unsafe_artifact_destination(tmp_path):
     )
     with pytest.raises(ValueError):
         generator.save(proposal, Path(".."))
+
+
+def test_propose_rejects_more_files_than_a_proposal_allows():
+    result = CliRunner().invoke(app, ["agent", "propose", "task", "--max-files", "21"])
+    assert result.exit_code == 2

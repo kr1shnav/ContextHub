@@ -667,7 +667,7 @@ def pack(
 @agent_app.command("propose")
 def agent_propose(
     task: Annotated[str, typer.Argument(help="Coding task for a reviewable patch proposal.")],
-    max_files: Annotated[int, typer.Option("--max-files", min=1, max=100)] = 10,
+    max_files: Annotated[int, typer.Option("--max-files", min=1, max=20)] = 10,
     max_tokens: Annotated[int, typer.Option("--max-tokens", min=100, max=100000)] = 6000,
     output_dir: Annotated[
         Path | None,
