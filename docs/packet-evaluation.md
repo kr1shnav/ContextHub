@@ -3,7 +3,7 @@
 Phase 10.3 evaluates the actual `ContextPacket` returned by
 `ContextOrchestrator.build`. It uses `MockProvider` in the CLI, so it does not
 call a live model. This is a deterministic path through the
-real orchestrator; a future hosted-model run should be reported separately.
+real orchestrator; a run that uses NVIDIA should be reported separately.
 
 ```bash
 uv run ctx eval packets --max-files 10 --max-tokens 6000

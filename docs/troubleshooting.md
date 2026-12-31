@@ -20,12 +20,12 @@
 - `ctx inspect` and `ctx symbols` take repository-relative paths. Sensitive
   names and private-key suffixes are intentionally ignored.
 
-## Packets and the optional provider
+## Packets and NVIDIA
 
-- `ctx pack` and `ctx analyze` are local. If one reports a missing index, run
-  `ctx index .` first.
-- `ctx agent-plan` and `ctx agent propose` need NVIDIA. If a command reports that it
-  needs a hosted model, follow [providers.md](providers.md).
+- If a command reports that the NVIDIA API key is not configured, set `NVIDIA_API_KEY`
+  as described in [providers.md](providers.md). `ctx pack` and `ctx analyze` also run
+  without a key when you add `--no-llm`.
+- If `ctx pack` or `ctx analyze` reports a missing index, run `ctx index .` first.
 - Use `ctx provider status` to check the configuration without showing the key.
 
 ## MCP

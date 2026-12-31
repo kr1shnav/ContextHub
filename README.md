@@ -5,8 +5,9 @@ matter for a task and packages them for an AI coding tool.
 
 It scans your files, records symbols and imports in a small local database, and
 builds a **context packet**: the relevant files for a task, kept within a size limit
-you choose. It runs on your machine. You do not need an account, an API key, or a
-network connection once it is installed.
+you choose. Scanning, indexing and searching run on your machine. AI-powered commands use
+NVIDIA and need an [API key](#configuration); without one, you can still build packets
+locally with `--no-llm`.
 
 It is for developers who use AI coding tools, and for anyone finding their way
 around an unfamiliar codebase.
@@ -52,8 +53,8 @@ search for that. Matching is based on words, not meaning.
   Context Protocol) is a standard way to connect tools to AI assistants.
 - **Safe by default:** skips binary files, links that leave the repository, and files
   that look like secrets, such as `.env` and `.pem`.
-- **Optional hosted model:** NVIDIA can be enabled for planning and patch proposals.
-  It is off unless you turn it on.
+- **AI-powered by NVIDIA:** refines file selection and writes plans and patch proposals.
+  `--no-llm` keeps `pack` and `analyze` on your machine.
 
 ## Installation
 
@@ -78,7 +79,8 @@ To work on Context Hub itself, see [Development](#development).
 
 ## Quick start
 
-Try it on the small example project included in this repository:
+Try it on the small example project included in this repository. `--no-llm` means you do
+not need an API key yet:
 
 ```bash
 cd examples/demo-repository
@@ -86,7 +88,7 @@ ctx init .
 ctx index .
 ctx search "task queue" --limit 2
 ctx inspect queue.py
-ctx pack "Explain how a task is submitted and processed"
+ctx pack "Explain how a task is submitted and processed" --no-llm
 ```
 
 The last command prints:
@@ -96,13 +98,14 @@ Context Packet
 Task: Explain how a task is submitted and processed
 Files: 3
 Estimated tokens: 163
-  app.py (0.55): depends_on related to queue.py
-  worker.py (0.55): depends_on related to queue.py
-  queue.py (0.43): Symbol token match: TaskQueue
+  app.py (0.75): Symbol match: processed, submitted
+  queue.py (0.25): Symbol match: task
+  worker.py (0.25): Symbol match: task
 ```
 
 Token counts are estimates and may differ slightly on your machine. To get the file
-contents as well, add `--json`.
+contents as well, add `--json`. To let NVIDIA refine the selection, set
+[`NVIDIA_API_KEY`](#configuration) and leave out `--no-llm`.
 
 To use it on your own project, run `ctx init .` and `ctx index .` in that project's
 folder. Context Hub keeps its data in `.context-hub/`; add that folder to your
@@ -462,6 +465,8 @@ ctx analyze "explain the task queue"
 ctx pack "explain the task queue" --max-files 5 --json > packet.json
 ```
 
+Add `--no-llm` to `analyze` and `pack` to run them without an API key.
+
 If your tool supports MCP, connect it once instead and let it ask for context itself.
 For example, with Claude Code:
 
@@ -485,7 +490,7 @@ flowchart TD
     Retrieval --> Packet[Context packet]
     Graph --> Packet
     Packet --> Output[Text, JSON or MCP response]
-    Packet -. only when requested .-> Hosted[Optional NVIDIA model]
+    Packet <-. unless local only .-> NVIDIA[NVIDIA model]
 ```
 
 | Module | Responsibility |
@@ -496,10 +501,10 @@ flowchart TD
 | `graph.py` | Connect files, symbols and imports. |
 | `retrieval/` | Rank index entries for a query. |
 | `orchestration/` | Combine search and graph results into a packet within its limits. |
-| `analysis.py` | Summarize a task from index matches. |
+| `analysis.py` | Describe a task with NVIDIA, or from index matches. |
 | `mcp_server.py` | Offer the same features to MCP clients. |
 | `agent_harness.py`, `proposals.py`, `validation.py` | Plans, patch proposals and patch checks. |
-| `providers/` | The optional NVIDIA connection. |
+| `providers/` | The NVIDIA connection. |
 | `evaluation.py` and related files | Quality and speed measurements. |
 
 `ctx index` scans the files and saves what it finds. `ctx pack` searches that index,

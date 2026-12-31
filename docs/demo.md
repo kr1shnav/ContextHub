@@ -23,7 +23,7 @@ uv run --project /path/to/ContextHub ctx index .
 uv run --project /path/to/ContextHub ctx search "where are tasks queued" --limit 5
 uv run --project /path/to/ContextHub ctx inspect queue.py
 uv run --project /path/to/ContextHub ctx deps worker.py
-uv run --project /path/to/ContextHub ctx pack "Explain how a task is submitted and processed"
+uv run --project /path/to/ContextHub ctx pack "Explain how a task is submitted and processed" --no-llm
 ```
 
 `/path/to/ContextHub` is an illustrative checkout path; replace it with the
@@ -42,10 +42,10 @@ uv run --project C:\path\to\ContextHub ctx index .
 uv run --project C:\path\to\ContextHub ctx search "where are tasks queued" --limit 5
 uv run --project C:\path\to\ContextHub ctx inspect queue.py
 uv run --project C:\path\to\ContextHub ctx deps worker.py
-uv run --project C:\path\to\ContextHub ctx pack "Explain how a task is submitted and processed"
+uv run --project C:\path\to\ContextHub ctx pack "Explain how a task is submitted and processed" --no-llm
 ```
 
-Every command in this demo is local and needs no API key.
+Every command in this demo is local and needs no API key. `--no-llm` keeps `pack` local.
 
 ## What to observe
 

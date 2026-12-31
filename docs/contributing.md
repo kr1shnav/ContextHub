@@ -30,7 +30,8 @@ pull requests to `master`; see [ci.md](ci.md).
 - Create a branch and keep each commit to one change, with a
   [Conventional Commits](https://www.conventionalcommits.org/) message.
 - Add tests for behavior changes. Tests must not need a network connection or an API key.
-- Keep local commands independent of hosted providers.
+- Commands that do not need a model must work without an API key. Do not add a fallback
+  to another provider.
 - Keep repository access read-only and inside the repository root.
 - When you add or change a command, update the CLI reference in the README. A test
   checks that every command and option is documented there.
