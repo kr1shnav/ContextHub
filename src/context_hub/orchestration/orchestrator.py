@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from pathlib import Path
 
 from ..analysis import analyze_task
@@ -138,28 +139,25 @@ def _make_plan(task, analysis, results, paths, budget):
 
 
 def _expand(graph: CodeGraph, paths, hops, deps, dependents):
+    neighbors: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for edge in sorted(graph.edges, key=lambda e: (e.source, e.target, e.kind)):
+        if edge.kind not in {RelationshipType.DEPENDS_ON, RelationshipType.IMPORTS}:
+            continue
+        if deps:
+            neighbors[edge.source].append((edge.target, edge.kind))
+        if dependents and not (deps and edge.source == edge.target):
+            neighbors[edge.target].append((edge.source, edge.kind))
     found = []
     for path in sorted(set(paths)):
-        node = f"file:{path}"
-        frontier = {node}
+        frontier = {f"file:{path}"}
         for distance in range(1, hops + 1):
             next_nodes = set()
             for current in sorted(frontier):
-                for edge in sorted(graph.edges, key=lambda e: (e.source, e.target, e.kind)):
-                    if (
-                        deps
-                        and edge.source == current
-                        and edge.kind in {RelationshipType.DEPENDS_ON, RelationshipType.IMPORTS}
-                    ) or (
-                        dependents
-                        and edge.target == current
-                        and edge.kind in {RelationshipType.DEPENDS_ON, RelationshipType.IMPORTS}
-                    ):
-                        target = edge.target if edge.source == current else edge.source
-                        next_nodes.add(target)
-                        item = graph.get_node(target)
-                        if item and item.path:
-                            found.append((item.path, edge.kind, distance, path))
+                for target, kind in neighbors.get(current, ()):
+                    next_nodes.add(target)
+                    item = graph.get_node(target)
+                    if item and item.path:
+                        found.append((item.path, kind, distance, path))
             frontier = next_nodes
     return found
 

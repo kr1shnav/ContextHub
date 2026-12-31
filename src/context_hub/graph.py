@@ -54,6 +54,7 @@ class CodeGraph:
         self.nodes: set[str] = set()
         self.node_data: dict[str, GraphNode] = {}
         self.edges: list[GraphEdge] = []
+        self._edge_keys: set[tuple[object, ...]] = set()
         self._outgoing: dict[str, set[str]] = defaultdict(set)
 
     def add_node(self, node: GraphNode) -> None:
@@ -71,7 +72,9 @@ class CodeGraph:
     ) -> None:
         self.nodes.update((source, target))
         edge = GraphEdge(source, target, kind, metadata or {}, confidence)
-        if edge not in self.edges:
+        key = (source, target, kind, confidence, repr(sorted(edge.metadata.items())))
+        if key not in self._edge_keys:
+            self._edge_keys.add(key)
             self.edges.append(edge)
             self._outgoing[source].add(target)
 
@@ -176,6 +179,7 @@ def build_code_graph(repository: Repository) -> CodeGraph:
         graph.add_edge(f"repository:{repository.root}", file_id, RelationshipType.CONTAINS)
         if not item.parsed:
             continue
+        first_symbol_ids: dict[str, str] = {}
         for symbol in item.parsed.symbols:
             legacy_symbol_id = f"{item.path}:{symbol.name}"
             symbol_id = f"symbol:{item.path}:{symbol.name}:{symbol.start_line}"
@@ -204,17 +208,11 @@ def build_code_graph(repository: Repository) -> CodeGraph:
                     metadata={"alias_for": symbol_id},
                 )
             )
+            first_symbol_ids.setdefault(symbol.name, symbol_id)
             graph.add_edge(file_id, symbol_id, RelationshipType.DEFINES)
             graph.add_edge(item.path, legacy_symbol_id, RelationshipType.DEFINES)
             if symbol.parent:
-                parent_id = next(
-                    (
-                        n.id
-                        for n in graph.node_data.values()
-                        if n.path == item.path and n.name == symbol.parent
-                    ),
-                    file_id,
-                )
+                parent_id = first_symbol_ids.get(symbol.parent, file_id)
                 graph.add_edge(parent_id, symbol_id, RelationshipType.DEFINES)
         for imported in item.parsed.imports:
             target = _resolve_import(item.path, imported.name, files)

@@ -83,16 +83,18 @@ class PythonParser:
             return ParsedSource(parse_error=str(exc))
         symbols: list[Symbol] = []
         imports: list[Import] = []
+        parents = {
+            id(child): node.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef)
+            for child in node.body
+        }
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 kind = SymbolKind.CLASS if isinstance(node, ast.ClassDef) else SymbolKind.FUNCTION
-                parent = None
-                for parent_node in ast.walk(tree):
-                    if isinstance(parent_node, ast.ClassDef) and node in parent_node.body:
-                        parent = parent_node.name
-                        if kind == SymbolKind.FUNCTION:
-                            kind = SymbolKind.METHOD
-                        break
+                parent = parents.get(id(node))
+                if parent is not None and kind == SymbolKind.FUNCTION:
+                    kind = SymbolKind.METHOD
                 symbols.append(
                     Symbol(
                         name=node.name,
