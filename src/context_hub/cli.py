@@ -1,6 +1,8 @@
 """Command-line interface for Context Hub foundation commands."""
 
+import io
 import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -42,11 +44,30 @@ console = Console()
 HOSTED_HELP = "Send the task and matching repository context to the configured hosted model."
 
 
+def _print(text: str, style: str | None = None) -> None:
+    """Print text exactly as given: no markup parsing and no wrapping at the console width."""
+    console.print(text, style=style, markup=False, highlight=False, soft_wrap=True)
+
+
+def _print_json(text: str) -> None:
+    """Print ASCII-only JSON so it stays valid whatever the output encoding."""
+    typer.echo(json.dumps(json.loads(text), indent=2))
+
+
+@app.callback()
+def _configure_output() -> None:
+    # Redirected output on Windows may use a legacy code page. Replace characters
+    # it cannot represent rather than crashing.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="replace")
+
+
 def _require_index() -> Path:
     """Return the current repository's index path, or exit with instructions."""
     database_path = Path.cwd() / ".context-hub" / "index.db"
     if not database_path.is_file():
-        console.print("No Context Hub index found. Run `ctx index` first.")
+        _print("No Context Hub index found. Run `ctx index` first.")
         raise typer.Exit(code=1)
     return database_path
 
@@ -64,18 +85,18 @@ def mcp_serve() -> None:
 @app.command()
 def version() -> None:
     """Print the Context Hub version."""
-    console.print(f"Context Hub {__version__}")
+    _print(f"Context Hub {__version__}")
 
 
 @app.command()
 def init(path: Annotated[Path, typer.Argument(help="Project directory.")] = Path(".")) -> None:
     """Initialize Context Hub metadata for a project."""
     directory, has_git = init_project(path)
-    console.print(f"[green]Initialized[/green] {directory}")
+    _print(f"Initialized {directory}")
     if has_git:
-        console.print("Git repository detected.")
+        _print("Git repository detected.")
     else:
-        console.print("[yellow]No Git repository detected.[/yellow] Initialize Git when ready.")
+        _print("No Git repository detected. Initialize Git when ready.", style="yellow")
 
 
 @app.command()
@@ -83,11 +104,11 @@ def status(path: Annotated[Path, typer.Argument(help="Project directory.")] = Pa
     """Show Context Hub project status."""
     data = project_status(path.resolve())
     if data is None:
-        console.print("Context Hub is not initialized. Run [bold]ctx init[/bold].")
+        _print("Context Hub is not initialized. Run `ctx init`.")
         raise typer.Exit(code=1)
     table = Table(title="Context Hub status")
     table.add_column("Property", style="cyan")
-    table.add_column("Value")
+    table.add_column("Value", overflow="fold")
     for key in ("project_root", "git_root", "context_hub_version", "initialized_at"):
         table.add_row(key, str(data.get(key) or "not detected"))
     console.print(table)
@@ -98,46 +119,52 @@ def status(path: Annotated[Path, typer.Argument(help="Project directory.")] = Pa
     finally:
         index.close()
     if index_data:
-        console.print(
+        _print(
             f"Index: initialized | Files: {index_data['files']} | Symbols: {index_data['symbols']} | Imports: {index_data['imports']}"
         )
-        console.print(f"Last indexed: {index_data['last_indexed'] or 'never'}")
+        _print(f"Last indexed: {index_data['last_indexed'] or 'never'}")
     else:
-        console.print("Index: not initialized")
+        _print("Index: not initialized")
 
 
 @app.command()
 def index(
-    path: Annotated[Path, typer.Argument(help="Project directory.")] = Path("."),
+    path: Annotated[
+        Path, typer.Argument(help="Project directory.", exists=True, file_okay=False)
+    ] = Path("."),
     force: Annotated[bool, typer.Option("--force", help="Reparse all discovered files.")] = False,
 ) -> None:
     """Create or incrementally update the local SQLite repository index."""
     result = index_repository(path, force=force)
-    console.print("Context Hub Index")
+    _print("Context Hub Index")
     for label in ("scanned", "new", "modified", "deleted", "unchanged", "parsed"):
-        console.print(f"{label.title()}: {getattr(result, label)}")
-    console.print("[green]Index updated successfully.[/green]")
+        _print(f"{label.title()}: {getattr(result, label)}")
+    _print("Index updated successfully.", style="green")
 
 
 @app.command()
-def scan(path: Annotated[Path, typer.Argument(help="Repository directory.")] = Path(".")) -> None:
+def scan(
+    path: Annotated[
+        Path, typer.Argument(help="Repository directory.", exists=True, file_okay=False)
+    ] = Path("."),
+) -> None:
     """Scan repository files and report deterministic intelligence."""
     repository = scan_repository(path)
     parsed = [f for f in repository.files if f.parsed is not None]
     symbols = sum(len(f.parsed.symbols) for f in parsed)
     imports = sum(len(f.parsed.imports) for f in parsed)
-    console.print(f"Files: {len(repository.files)}")
+    _print(f"Files: {len(repository.files)}")
     for language, count in sorted(
         {
             f.language: sum(x.language == f.language for x in repository.files)
             for f in repository.files
         }.items()
     ):
-        console.print(f"  {language}: {count}")
-    console.print(f"Source files parsed: {len(parsed)}")
-    console.print(f"Symbols discovered: {symbols}")
-    console.print(f"Imports discovered: {imports}")
-    console.print("[green]✓ Repository scan complete[/green]")
+        _print(f"  {language}: {count}")
+    _print(f"Source files parsed: {len(parsed)}")
+    _print(f"Symbols discovered: {symbols}")
+    _print(f"Imports discovered: {imports}")
+    _print("Repository scan complete", style="green")
 
 
 def _file_or_exit(root: Path, relative: Path):
@@ -146,7 +173,7 @@ def _file_or_exit(root: Path, relative: Path):
     for item in repository.files:
         if item.path == target:
             return item
-    console.print(f"File not found or ignored: {target}")
+    _print(f"File not found or ignored: {target}")
     raise typer.Exit(code=1)
 
 
@@ -154,16 +181,16 @@ def _file_or_exit(root: Path, relative: Path):
 def inspect(path: Annotated[Path, typer.Argument(help="Repository-relative file path.")]) -> None:
     """Inspect one repository file."""
     item = _file_or_exit(Path.cwd(), path)
-    console.print(item.path)
-    console.print(f"Language: {item.language}\nLines: {item.lines}\nSize: {item.size} bytes")
+    _print(item.path)
+    _print(f"Language: {item.language}\nLines: {item.lines}\nSize: {item.size} bytes")
     if item.parsed:
-        console.print(f"Symbols: {len(item.parsed.symbols)}\nImports: {len(item.parsed.imports)}")
+        _print(f"Symbols: {len(item.parsed.symbols)}\nImports: {len(item.parsed.imports)}")
         for symbol in item.parsed.symbols:
-            console.print(f"  {symbol.kind.value} {symbol.name} (line {symbol.start_line})")
+            _print(f"  {symbol.kind.value} {symbol.name} (line {symbol.start_line})")
         for imported in item.parsed.imports:
-            console.print(f"  import {imported.name} (line {imported.line})")
+            _print(f"  import {imported.name} (line {imported.line})")
     if item.parsed and item.parsed.parse_error:
-        console.print(f"Parse warning: {item.parsed.parse_error}")
+        _print(f"Parse warning: {item.parsed.parse_error}")
 
 
 @app.command()
@@ -171,18 +198,20 @@ def symbols(path: Annotated[Path, typer.Argument(help="Repository-relative file 
     """List symbols discovered in one file."""
     item = _file_or_exit(Path.cwd(), path)
     if not item.parsed:
-        console.print("No parser available for this language.")
+        _print("No parser available for this language.")
         return
     for symbol in item.parsed.symbols:
         parent = f" ({symbol.parent})" if symbol.parent else ""
-        console.print(
+        _print(
             f"{symbol.kind.value:<10} {symbol.name}{parent}  lines {symbol.start_line}-{symbol.end_line}"
         )
 
 
 @app.command("graph")
 def graph_command(
-    path: Annotated[Path, typer.Argument(help="Repository directory.")] = Path("."),
+    path: Annotated[
+        Path, typer.Argument(help="Repository directory.", exists=True, file_okay=False)
+    ] = Path("."),
 ) -> None:
     """Build and summarize the repository code graph."""
     repository = scan_repository(path)
@@ -190,9 +219,9 @@ def graph_command(
     counts: dict[str, int] = {}
     for edge in graph.edges:
         counts[edge.kind] = counts.get(edge.kind, 0) + 1
-    console.print("Context Hub Code Graph")
+    _print("Context Hub Code Graph")
     for key, value in graph.stats().items():
-        console.print(f"{key.replace('_', ' ').title()}: {value}")
+        _print(f"{key.replace('_', ' ').title()}: {value}")
 
 
 def _graph_for_current_repo() -> tuple[object, Path]:
@@ -206,12 +235,12 @@ def deps(path: Annotated[Path, typer.Argument(help="Repository-relative file pat
     graph, _ = _graph_for_current_repo()
     node = f"file:{path.as_posix()}"
     if graph.get_node(node) is None:
-        console.print(f"File not found or ignored: {path}")
+        _print(f"File not found or ignored: {path}")
         raise typer.Exit(code=1)
-    console.print(f"Dependencies for {path}")
+    _print(f"Dependencies for {path}")
     for target in sorted(graph.get_dependencies(node)):
         item = graph.get_node(target)
-        console.print(f"  → {item.path if item and item.path else item.name if item else target}")
+        _print(f"  -> {item.path if item and item.path else item.name if item else target}")
 
 
 @app.command()
@@ -222,12 +251,12 @@ def dependents(
     graph, _ = _graph_for_current_repo()
     node = f"file:{path.as_posix()}"
     if graph.get_node(node) is None:
-        console.print(f"File not found or ignored: {path}")
+        _print(f"File not found or ignored: {path}")
         raise typer.Exit(code=1)
-    console.print(f"Dependents of {path}")
+    _print(f"Dependents of {path}")
     for source in sorted(graph.dependents(node)):
         item = graph.get_node(source)
-        console.print(f"  ← {item.path if item and item.path else source}")
+        _print(f"  <- {item.path if item and item.path else source}")
 
 
 @app.command("search")
@@ -241,24 +270,24 @@ def search(
 ) -> None:
     """Search indexed repository context using lexical and graph signals."""
     database_path = _require_index()
-    results = RetrievalEngine(database_path).search(RetrievalQuery(task=query, max_results=limit))
+    results = RetrievalEngine(database_path).search(
+        RetrievalQuery(task=query, max_results=sys.maxsize if path else limit)
+    )
     if path:
-        results = [result for result in results if result.path.startswith(path)]
-    console.print("Context Hub Search")
-    console.print(f"Query: {query}\n")
+        results = [result for result in results if result.path.startswith(path)][:limit]
+    _print("Context Hub Search")
+    _print(f"Query: {query}\n")
     if not results:
-        console.print("No relevant indexed context found.")
+        _print("No relevant indexed context found.")
         return
     for position, result in enumerate(results, 1):
-        console.print(
-            f"{position}. {result.path}" + (f" :: {result.symbol}" if result.symbol else "")
-        )
-        console.print(f"   Score: {result.score:.2f}")
-        console.print(f"   Signals: {', '.join(result.signals)}")
-        console.print(f"   Reason: {'; '.join(result.reasons)}")
-        console.print(f"   Estimated tokens: {result.estimated_tokens}")
+        _print(f"{position}. {result.path}" + (f" :: {result.symbol}" if result.symbol else ""))
+        _print(f"   Score: {result.score:.2f}")
+        _print(f"   Signals: {', '.join(result.signals)}")
+        _print(f"   Reason: {'; '.join(result.reasons)}")
+        _print(f"   Estimated tokens: {result.estimated_tokens}")
         if explain:
-            console.print("   Score breakdown: " + ", ".join(result.signals))
+            _print("   Score breakdown: " + ", ".join(result.signals))
 
 
 @app.command("benchmark-validate")
@@ -273,16 +302,16 @@ def benchmark_validate(
         loaded = load_dataset(dataset)
         errors = verify_expected_evidence(loaded, repository)
     except Exception as exc:
-        console.print(f"[red]Benchmark validation failed: {exc}[/red]")
+        _print(f"Benchmark validation failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     data = summarize(loaded)
-    console.print(f"Benchmark: {data['name']} (v{data['version']})")
-    console.print(f"Tasks: {data['tasks']} | Ambiguous: {data['ambiguous']}")
+    _print(f"Benchmark: {data['name']} (v{data['version']})")
+    _print(f"Tasks: {data['tasks']} | Ambiguous: {data['ambiguous']}")
     if errors:
         for error in errors:
-            console.print(f"[red]Error: {error}[/red]")
+            _print(f"Error: {error}", style="red")
         raise typer.Exit(code=1)
-    console.print("[green]Dataset and expected repository evidence are valid.[/green]")
+    _print("Dataset and expected repository evidence are valid.", style="green")
 
 
 @eval_app.command("retrieval")
@@ -315,14 +344,14 @@ def eval_retrieval(
         if output:
             output.write_text(report.to_json() + "\n", encoding="utf-8")
     except Exception as exc:
-        console.print(f"[red]Retrieval evaluation failed: {exc}[/red]")
+        _print(f"Retrieval evaluation failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.to_json())
+        _print_json(report.to_json())
     else:
-        console.print(render_summary(report))
+        _print(render_summary(report))
         if output:
-            console.print(f"JSON results: {output}")
+            _print(f"JSON results: {output}")
 
 
 @eval_app.command("packets")
@@ -356,14 +385,14 @@ def eval_packets(
         if output:
             output.write_text(report.to_json() + "\n", encoding="utf-8")
     except Exception as exc:
-        console.print(f"[red]Packet evaluation failed: {exc}[/red]")
+        _print(f"Packet evaluation failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.to_json())
+        _print_json(report.to_json())
     else:
-        console.print(render_packet_summary(report))
+        _print(render_packet_summary(report))
         if output:
-            console.print(f"JSON results: {output}")
+            _print(f"JSON results: {output}")
 
 
 @eval_app.command("performance")
@@ -407,14 +436,14 @@ def eval_performance(
         if output:
             output.write_text(report.to_json() + "\n", encoding="utf-8")
     except Exception as exc:
-        console.print(f"[red]Performance benchmark failed: {exc}[/red]")
+        _print(f"Performance benchmark failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.to_json())
+        _print_json(report.to_json())
     else:
-        console.print(render_performance_summary(report))
+        _print(render_performance_summary(report))
         if output:
-            console.print(f"JSON results: {output}")
+            _print(f"JSON results: {output}")
 
 
 @eval_app.command("agent")
@@ -452,14 +481,14 @@ def eval_agent(
         if output:
             output.write_text(report.to_json() + "\n", encoding="utf-8")
     except Exception as exc:
-        console.print(f"[red]Agent evaluation failed: {exc}[/red]")
+        _print(f"Agent evaluation failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.to_json())
+        _print_json(report.to_json())
     else:
-        console.print(render_agent_summary(report))
+        _print(render_agent_summary(report))
         if output:
-            console.print(f"JSON results: {output}")
+            _print(f"JSON results: {output}")
 
 
 @eval_app.command("all")
@@ -530,12 +559,12 @@ def eval_all(
         if output:
             output.write_text(report.to_json() + "\n", encoding="utf-8")
     except Exception as exc:
-        console.print(f"[red]Unified evaluation failed: {exc}[/red]")
+        _print(f"Unified evaluation failed: {exc}", style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.to_json())
+        _print_json(report.to_json())
     else:
-        console.print(render_unified_summary(report))
+        _print(render_unified_summary(report))
     if report.quality_gate_failures or report.failures or report.blocked:
         raise typer.Exit(code=1)
 
@@ -546,19 +575,19 @@ def provider_status() -> None:
     try:
         settings = ProviderSettings.from_env()
         if settings.provider is None:
-            console.print("Provider: none (local only)")
-            console.print("Hosted models are optional. To enable NVIDIA, set:")
-            console.print("  CONTEXT_HUB_PROVIDER=nvidia")
-            console.print("  NVIDIA_API_KEY=<your key>")
+            _print("Provider: none (local only)")
+            _print("Hosted models are optional. To enable NVIDIA, set:")
+            _print("  CONTEXT_HUB_PROVIDER=nvidia")
+            _print("  NVIDIA_API_KEY=<your key>")
             return
         get_provider(settings)
     except ProviderError as exc:
-        console.print(str(exc), style="red", markup=False)
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
-    console.print(f"Provider: {settings.provider.title()}")
-    console.print(f"Model: {settings.model}")
-    console.print(f"API key: {'configured' if settings.api_key else 'missing'}")
-    console.print(f"Endpoint: {settings.base_url}")
+    _print(f"Provider: {settings.provider.title()}")
+    _print(f"Model: {settings.model}")
+    _print(f"API key: {'configured' if settings.api_key else 'missing'}")
+    _print(f"Endpoint: {settings.base_url}")
 
 
 @app.command()
@@ -583,13 +612,13 @@ def analyze(
     except typer.Exit:
         raise
     except Exception as exc:
-        console.print(f"[red]{exc}[/red]")
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(result.model_dump_json(indent=2))
+        _print_json(result.model_dump_json(indent=2))
         return
-    console.print("Task Analysis")
-    console.print(
+    _print("Task Analysis")
+    _print(
         f"Type: {result.task_type}\nDomains: {', '.join(result.domains) or 'none'}\nKeywords: {', '.join(result.keywords) or 'none'}\nLikely Files: {', '.join(result.likely_files) or 'none'}\nLikely Symbols: {', '.join(result.likely_symbols) or 'none'}\nRequired Context: {', '.join(result.required_context) or 'none'}\nAmbiguities: {', '.join(result.ambiguities) or 'none'}\nConfidence: {result.confidence:.2f}\nReasoning: {result.reasoning}"
     )
 
@@ -622,17 +651,17 @@ def pack(
     except typer.Exit:
         raise
     except Exception as exc:
-        console.print(f"[red]{exc}[/red]")
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(packet.model_dump_json(indent=2))
+        _print_json(packet.model_dump_json(indent=2))
         return
-    console.print("Context Packet")
-    console.print(
+    _print("Context Packet")
+    _print(
         f"Task: {packet.task}\nFiles: {packet.statistics.files_selected}\nEstimated tokens: {packet.statistics.estimated_tokens}"
     )
     for item in packet.files:
-        console.print(f"  {item.path} ({item.score:.2f}) — {item.reason}")
+        _print(f"  {item.path} ({item.score:.2f}): {item.reason}")
 
 
 @agent_app.command("propose")
@@ -662,20 +691,18 @@ def agent_propose(
             else None
         )
     except Exception as exc:
-        console.print(f"[red]{exc}[/red]")
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(proposal.model_dump_json(indent=2))
+        _print_json(proposal.model_dump_json(indent=2))
     else:
-        console.print("Change Proposal")
-        console.print(f"Summary: {proposal.summary}\nRationale: {proposal.rationale}")
-        console.print("Files: " + ", ".join(item.path for item in proposal.files))
+        _print("Change Proposal")
+        _print(f"Summary: {proposal.summary}\nRationale: {proposal.rationale}")
+        _print("Files: " + ", ".join(item.path for item in proposal.files))
         if proposal.validation_recommendations:
-            console.print(
-                "Validation recommendations: " + "; ".join(proposal.validation_recommendations)
-            )
+            _print("Validation recommendations: " + "; ".join(proposal.validation_recommendations))
     if saved:
-        console.print(f"Saved proposal artifact: {saved}")
+        _print(f"Saved proposal artifact: {saved}")
 
 
 @agent_app.command("validate")
@@ -714,21 +741,21 @@ def agent_validate(
             proposal, ValidationRequest(checks=checks, execute=execute)
         )
     except Exception as exc:
-        console.print(f"[red]{exc}[/red]")
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(report.model_dump_json(indent=2))
+        _print_json(report.model_dump_json(indent=2))
         return
-    console.print(f"Validation: {report.status.value} ({report.proposal_id})")
+    _print(f"Validation: {report.status.value} ({report.proposal_id})")
     for item in report.static_validation:
-        console.print(f"  Static: {item}")
+        _print(f"  Static: {item}")
     for item in report.checks:
-        console.print(
+        _print(
             f"  {item.kind.value}: {item.status.value}"
             + (f" (exit {item.exit_code})" if item.exit_code is not None else "")
         )
     if report.failure_output:
-        console.print(report.failure_output)
+        _print(report.failure_output)
 
 
 @app.command("agent-plan")
@@ -744,15 +771,15 @@ def agent_plan(
             AgentTask(task=task, max_files=max_files, max_tokens=max_tokens)
         )
     except Exception as exc:
-        console.print(f"[red]{exc}[/red]")
+        _print(str(exc), style="red")
         raise typer.Exit(code=1) from exc
     if json_output:
-        console.print(plan.model_dump_json(indent=2))
+        _print_json(plan.model_dump_json(indent=2))
         return
-    console.print("Repository-Aware Agent Plan")
-    console.print(f"Summary: {plan.summary}\nObjective: {plan.objective}")
+    _print("Repository-Aware Agent Plan")
+    _print(f"Summary: {plan.summary}\nObjective: {plan.objective}")
     for step in plan.steps:
-        console.print(f"{step.id}: {step.description}")
+        _print(f"{step.id}: {step.description}")
 
 
 if __name__ == "__main__":

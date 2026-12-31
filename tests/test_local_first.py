@@ -1,5 +1,7 @@
 """Local commands must never contact, or be broken by, a hosted provider."""
 
+import json
+
 import httpx
 import pytest
 from typer.testing import CliRunner
@@ -58,9 +60,9 @@ def test_cli_analysis_is_local_even_when_nvidia_is_configured(project, command):
 
 def test_agent_validate_ignores_provider_settings(project):
     (project / "change.patch").write_text(PATCH, encoding="utf-8")
-    result = runner.invoke(app, ["agent", "validate", "change.patch"])
+    result = runner.invoke(app, ["agent", "validate", "change.patch", "--json"])
     assert result.exit_code == 0
-    assert "Validation: passed" in result.stdout
+    assert json.loads(result.stdout)["status"] == "passed"
 
 
 def test_mcp_packets_are_local(project):
