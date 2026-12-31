@@ -11,4 +11,5 @@ build/
 .context-hub/*.db
 .context-hub/*.sqlite
 .context-hub/*.sqlite3
+ContextHub/
 
