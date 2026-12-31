@@ -1,6 +1,5 @@
-from pathlib import Path
 import tomllib
-
+from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 
@@ -22,7 +21,10 @@ def test_build_configuration_isolated_to_package_and_release_metadata():
     assert config["build-system"]["build-backend"] == "hatchling.build"
     assert config["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["src/context_hub"]
     assert set(config["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]) == {
-        "src/context_hub/**", "README.md", "LICENSE", "CHANGELOG.md"
+        "src/context_hub/**",
+        "README.md",
+        "LICENSE",
+        "CHANGELOG.md",
     }
     assert not list(ROOT.glob("*.db"))
     assert not list(ROOT.glob("*.whl"))

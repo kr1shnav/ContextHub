@@ -6,4 +6,3 @@ def test_init_creates_metadata(tmp_path):
     assert directory == tmp_path / ".context-hub"
     assert has_git is False
     assert project_status(tmp_path)["project_root"] == str(tmp_path)
-

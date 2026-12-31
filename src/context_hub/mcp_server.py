@@ -2,8 +2,7 @@
 
 import logging
 import re
-from pathlib import Path
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from .graph import build_code_graph
@@ -31,7 +30,12 @@ def _validate_relative_path(value: str) -> str:
         raise ValueError("path must be a non-empty repository-relative path")
     normalized = value.strip().replace("\\", "/")
     windows_path = PureWindowsPath(normalized)
-    if "\0" in normalized or normalized.startswith("/") or windows_path.is_absolute() or windows_path.drive:
+    if (
+        "\0" in normalized
+        or normalized.startswith("/")
+        or windows_path.is_absolute()
+        or windows_path.drive
+    ):
         raise ValueError("path must be repository-relative and cannot be absolute")
     if any(part == ".." for part in normalized.split("/")):
         raise ValueError("path traversal is not allowed")
@@ -89,17 +93,19 @@ def _serialize_packet(packet: Any, root: Path) -> dict[str, object]:
             continue
         if not resolved.is_relative_to(root):
             continue
-        safe_files.append({
-            "path": relative,
-            "symbol": item.symbol,
-            "source": item.source,
-            "score": item.score,
-            "reason": item.reason,
-            "distance": item.distance,
-            "estimated_tokens": max(0, item.estimated_tokens),
-            "metadata": item.metadata,
-            "content": _redact_content(item.content),
-        })
+        safe_files.append(
+            {
+                "path": relative,
+                "symbol": item.symbol,
+                "source": item.source,
+                "score": item.score,
+                "reason": item.reason,
+                "distance": item.distance,
+                "estimated_tokens": max(0, item.estimated_tokens),
+                "metadata": item.metadata,
+                "content": _redact_content(item.content),
+            }
+        )
     returned_paths = [item["path"] for item in safe_files]
     returned_symbols = sorted({item["symbol"] for item in safe_files if item["symbol"]})
     returned_stats = packet.statistics.model_dump(mode="json")
@@ -148,27 +154,35 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             raise ValueError("limit must be an integer between 1 and 100")
         database = _index_path(repository_root)
         try:
-            results = RetrievalEngine(database).search(RetrievalQuery(task=query, max_results=limit))
+            results = RetrievalEngine(database).search(
+                RetrievalQuery(task=query, max_results=limit)
+            )
         except Exception as exc:
             _safe_failure("search_context", exc)
-            raise RuntimeError("Context search failed; check the local index and run `ctx index` if needed") from exc
+            raise RuntimeError(
+                "Context search failed; check the local index and run `ctx index` if needed"
+            ) from exc
         safe_results = []
         for result in results:
             try:
                 relative = _validate_relative_path(result.path)
-                if _is_sensitive_path(relative) or not (repository_root / relative).resolve().is_relative_to(repository_root):
+                if _is_sensitive_path(relative) or not (
+                    repository_root / relative
+                ).resolve().is_relative_to(repository_root):
                     continue
             except ValueError:
                 continue
-            safe_results.append({
-                "path": relative,
-                "symbol": result.symbol,
-                "score": result.score,
-                "signals": result.signals,
-                "reasons": result.reasons,
-                "metadata": result.metadata,
-                "estimated_tokens": result.estimated_tokens,
-            })
+            safe_results.append(
+                {
+                    "path": relative,
+                    "symbol": result.symbol,
+                    "score": result.score,
+                    "signals": result.signals,
+                    "reasons": result.reasons,
+                    "metadata": result.metadata,
+                    "estimated_tokens": result.estimated_tokens,
+                }
+            )
         return {
             "query": query,
             "results": safe_results,
@@ -185,7 +199,9 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             raise
         except Exception as exc:
             _safe_failure("inspect_file", exc)
-            raise RuntimeError("File inspection failed; check the repository path and scanner state") from exc
+            raise RuntimeError(
+                "File inspection failed; check the repository path and scanner state"
+            ) from exc
         parsed = item.parsed
         return {
             "path": item.path,
@@ -193,8 +209,12 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             "size": item.size,
             "lines": item.lines,
             "content_hash": item.content_hash,
-            "symbols": [symbol.model_dump(mode="json") for symbol in (parsed.symbols if parsed else [])],
-            "imports": [imported.model_dump(mode="json") for imported in (parsed.imports if parsed else [])],
+            "symbols": [
+                symbol.model_dump(mode="json") for symbol in (parsed.symbols if parsed else [])
+            ],
+            "imports": [
+                imported.model_dump(mode="json") for imported in (parsed.imports if parsed else [])
+            ],
             "parse_error": parsed.parse_error if parsed else None,
         }
 
@@ -209,32 +229,46 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             raise
         except Exception as exc:
             _safe_failure("get_dependencies", exc)
-            raise RuntimeError("Dependency analysis failed; check the repository path and scanner state") from exc
+            raise RuntimeError(
+                "Dependency analysis failed; check the repository path and scanner state"
+            ) from exc
         node_id = f"file:{relative}"
         dependencies = []
         for dependency_id in sorted(graph.get_dependencies(node_id)):
             node = graph.get_node(dependency_id)
             if node is None:
                 continue
-            dependencies.append({
-                "id": node.id,
-                "name": node.name,
-                "type": node.type.value,
-                "path": node.path,
-                "resolved": node.type.value != "external",
-            })
+            dependencies.append(
+                {
+                    "id": node.id,
+                    "name": node.name,
+                    "type": node.type.value,
+                    "path": node.path,
+                    "resolved": node.type.value != "external",
+                }
+            )
         return {"path": relative, "dependencies": dependencies}
 
     @server.tool()
-    def build_context_packet(task: str, max_files: int = 10, max_tokens: int = 6000) -> dict[str, object]:
+    def build_context_packet(
+        task: str, max_files: int = 10, max_tokens: int = 6000
+    ) -> dict[str, object]:
         """Assemble bounded repository context for a coding task."""
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task must be a non-empty string")
-        if not isinstance(max_files, int) or isinstance(max_files, bool) or not 1 <= max_files <= 100:
+        if (
+            not isinstance(max_files, int)
+            or isinstance(max_files, bool)
+            or not 1 <= max_files <= 100
+        ):
             raise ValueError("max_files must be an integer between 1 and 100")
-        if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or not 100 <= max_tokens <= 100000:
+        if (
+            not isinstance(max_tokens, int)
+            or isinstance(max_tokens, bool)
+            or not 100 <= max_tokens <= 100000
+        ):
             raise ValueError("max_tokens must be an integer between 100 and 100000")
-        database = _index_path(repository_root)
+        _index_path(repository_root)
         try:
             packet = ContextOrchestrator(
                 repository_root,
@@ -243,13 +277,19 @@ def register_tools(server: Any, root: Path | None = None) -> Any:
             ).build(task)
         except ProviderError as exc:
             _safe_failure("build_context_packet", exc)
-            raise RuntimeError("Context provider unavailable; configure the provider in the launching environment") from exc
+            raise RuntimeError(
+                "Context provider unavailable; configure the provider in the launching environment"
+            ) from exc
         except (OSError, RuntimeError) as exc:
             _safe_failure("build_context_packet", exc)
-            raise RuntimeError("Context packet could not be built; check the index and repository state") from exc
+            raise RuntimeError(
+                "Context packet could not be built; check the index and repository state"
+            ) from exc
         except Exception as exc:
             _safe_failure("build_context_packet", exc)
-            raise RuntimeError("Context packet could not be built due to an unexpected internal error") from exc
+            raise RuntimeError(
+                "Context packet could not be built due to an unexpected internal error"
+            ) from exc
         try:
             return _serialize_packet(packet, repository_root)
         except Exception as exc:

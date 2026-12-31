@@ -30,14 +30,17 @@ def test_language_registry():
 
 
 def test_python_symbols_and_imports():
-    parsed = PythonParser().parse("import os\nclass A:\n    def go(self):\n        pass\n", file="a.py", language="Python")
+    parsed = PythonParser().parse(
+        "import os\nclass A:\n    def go(self):\n        pass\n", file="a.py", language="Python"
+    )
     assert {s.name for s in parsed.symbols} == {"A", "go"}
     assert parsed.symbols[1].parent == "A"
     assert parsed.imports[0].name == "os"
 
 
 def test_additional_language_and_malformed_python():
-    parsed = RegexParser().parse("class Widget {}\nfunction run() {}", file="x.js", language="JavaScript")
+    parsed = RegexParser().parse(
+        "class Widget {}\nfunction run() {}", file="x.js", language="JavaScript"
+    )
     assert {s.name for s in parsed.symbols} == {"Widget", "run"}
     assert PythonParser().parse("def broken(", file="bad.py", language="Python").parse_error
-

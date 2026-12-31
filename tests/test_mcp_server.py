@@ -37,7 +37,9 @@ def test_stdio_startup_uses_stdio_transport(monkeypatch):
 
 
 def test_startup_error_is_reported_without_traceback(monkeypatch):
-    monkeypatch.setattr(cli, "serve_stdio", lambda: (_ for _ in ()).throw(RuntimeError("SDK unavailable")))
+    monkeypatch.setattr(
+        cli, "serve_stdio", lambda: (_ for _ in ()).throw(RuntimeError("SDK unavailable"))
+    )
     result = CliRunner().invoke(cli.app, ["mcp", "serve"])
     assert result.exit_code == 1
     assert "SDK unavailable" in result.stderr
@@ -46,5 +48,7 @@ def test_startup_error_is_reported_without_traceback(monkeypatch):
 
 def test_mcp_startup_does_not_require_provider(monkeypatch):
     monkeypatch.setattr(cli, "serve_stdio", lambda: None)
-    monkeypatch.setattr(cli, "get_provider", lambda: (_ for _ in ()).throw(AssertionError("provider used")))
+    monkeypatch.setattr(
+        cli, "get_provider", lambda: (_ for _ in ()).throw(AssertionError("provider used"))
+    )
     assert CliRunner().invoke(cli.app, ["mcp", "serve"]).exit_code == 0

@@ -20,7 +20,9 @@ class FakeServer:
 
 def make_server(tmp_path: Path) -> FakeServer:
     (tmp_path / "auth.py").write_text("def login():\n    return True\n", encoding="utf-8")
-    (tmp_path / "app.py").write_text("from auth import login\n\ndef run():\n    return login()\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "from auth import login\n\ndef run():\n    return login()\n", encoding="utf-8"
+    )
     return register_tools(FakeServer(), tmp_path)
 
 
@@ -31,7 +33,15 @@ def test_search_context_returns_structured_index_results(tmp_path, monkeypatch):
     (index / "index.db").write_bytes(b"placeholder")
 
     class Result:
-        path, symbol, score, signals, reasons, metadata, estimated_tokens = "app.py", "run", .9, ["symbol_match"], ["match"], {"kind": "function"}, 12
+        path, symbol, score, signals, reasons, metadata, estimated_tokens = (
+            "app.py",
+            "run",
+            0.9,
+            ["symbol_match"],
+            ["match"],
+            {"kind": "function"},
+            12,
+        )
 
     class Engine:
         def __init__(self, path):
@@ -63,7 +73,10 @@ def test_get_dependencies_resolves_file_and_external_module(tmp_path):
     assert dependencies["auth.py"]["resolved"] is True
 
 
-@pytest.mark.parametrize("tool, argument", [("search_context", ""), ("inspect_file", "missing.py"), ("get_dependencies", "missing.py")])
+@pytest.mark.parametrize(
+    "tool, argument",
+    [("search_context", ""), ("inspect_file", "missing.py"), ("get_dependencies", "missing.py")],
+)
 def test_tools_reject_invalid_input(tmp_path, tool, argument):
     server = make_server(tmp_path)
     with pytest.raises(ValueError):
@@ -85,7 +98,15 @@ def test_build_context_packet_returns_bounded_structured_evidence(tmp_path, monk
 
     class Item:
         path, symbol, source, score, reason, distance, estimated_tokens, metadata, content = (
-            "app.py", "run", "retrieval", .8, "task match", 0, 12, {"kind": "function"}, "def run(): pass\n"
+            "app.py",
+            "run",
+            "retrieval",
+            0.8,
+            "task match",
+            0,
+            12,
+            {"kind": "function"},
+            "def run(): pass\n",
         )
 
     class Packet:
@@ -114,7 +135,13 @@ def test_build_context_packet_returns_bounded_structured_evidence(tmp_path, monk
 
 @pytest.mark.parametrize(
     ("argument", "value"),
-    [("task", ""), ("max_files", 0), ("max_files", 101), ("max_tokens", 99), ("max_tokens", 100001)],
+    [
+        ("task", ""),
+        ("max_files", 0),
+        ("max_files", 101),
+        ("max_tokens", 99),
+        ("max_tokens", 100001),
+    ],
 )
 def test_build_context_packet_validates_arguments(tmp_path, argument, value):
     server = make_server(tmp_path)
@@ -131,6 +158,7 @@ def test_build_context_packet_reports_provider_failure(tmp_path, monkeypatch):
 
     def fail():
         from context_hub.providers import ProviderError
+
         raise ProviderError("provider is not configured")
 
     monkeypatch.setattr("context_hub.mcp_server.get_provider", fail)

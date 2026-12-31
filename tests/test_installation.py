@@ -1,12 +1,11 @@
+import tomllib
 from pathlib import Path
 from typing import get_args, get_type_hints
-import tomllib
 
 from typer.testing import CliRunner
 
 from context_hub import __version__
 from context_hub.cli import app
-
 
 ROOT = Path(__file__).parents[1]
 

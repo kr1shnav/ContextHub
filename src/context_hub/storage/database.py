@@ -1,9 +1,8 @@
 """SQLite storage abstraction for the repository index."""
+
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -53,7 +52,9 @@ class IndexDatabase:
             CREATE INDEX IF NOT EXISTS idx_symbols_file ON symbols(file_id);
             CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file_id);
         """)
-        self.connection.execute("INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+        self.connection.execute(
+            "INSERT OR IGNORE INTO metadata VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
+        )
         self.connection.commit()
 
     def close(self) -> None:
@@ -69,7 +70,9 @@ class IndexDatabase:
 
     def repository(self, root: Path) -> sqlite3.Row | None:
         assert self.connection is not None
-        return self.connection.execute("SELECT * FROM repositories WHERE root_path = ?", (str(root),)).fetchone()
+        return self.connection.execute(
+            "SELECT * FROM repositories WHERE root_path = ?", (str(root),)
+        ).fetchone()
 
     def status(self, root: Path) -> dict[str, object] | None:
         repo = self.repository(root)
@@ -77,9 +80,18 @@ class IndexDatabase:
             return None
         assert self.connection is not None
         return {
-            "repository": repo["name"], "root": repo["root_path"], "last_indexed": repo["last_indexed_at"],
-            "files": self.connection.execute("SELECT COUNT(*) FROM files WHERE repository_id=?", (repo["id"],)).fetchone()[0],
-            "symbols": self.connection.execute("SELECT COUNT(*) FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.repository_id=?", (repo["id"],)).fetchone()[0],
-            "imports": self.connection.execute("SELECT COUNT(*) FROM imports i JOIN files f ON f.id=i.file_id WHERE f.repository_id=?", (repo["id"],)).fetchone()[0],
+            "repository": repo["name"],
+            "root": repo["root_path"],
+            "last_indexed": repo["last_indexed_at"],
+            "files": self.connection.execute(
+                "SELECT COUNT(*) FROM files WHERE repository_id=?", (repo["id"],)
+            ).fetchone()[0],
+            "symbols": self.connection.execute(
+                "SELECT COUNT(*) FROM symbols s JOIN files f ON f.id=s.file_id WHERE f.repository_id=?",
+                (repo["id"],),
+            ).fetchone()[0],
+            "imports": self.connection.execute(
+                "SELECT COUNT(*) FROM imports i JOIN files f ON f.id=i.file_id WHERE f.repository_id=?",
+                (repo["id"],),
+            ).fetchone()[0],
         }
-

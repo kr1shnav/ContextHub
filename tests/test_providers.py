@@ -1,16 +1,16 @@
-import httpx
 import json
+from pathlib import Path
+
+import httpx
 import pytest
 from typer.testing import CliRunner
 
-from context_hub.providers import NVIDIAProvider, NebiusProvider, ProviderError, get_provider
-from context_hub.providers.config import ProviderSettings
-from context_hub.providers.models import GenerationRequest
 from context_hub.analysis import analyze_task
-from context_hub.providers.models import GenerationResponse
-from pathlib import Path
-from context_hub.orchestration import ContextBudget, ContextOrchestrator
 from context_hub.cli import app
+from context_hub.orchestration import ContextBudget, ContextOrchestrator
+from context_hub.providers import NebiusProvider, NVIDIAProvider, ProviderError, get_provider
+from context_hub.providers.config import ProviderSettings
+from context_hub.providers.models import GenerationRequest, GenerationResponse
 
 
 def request() -> GenerationRequest:
@@ -21,11 +21,28 @@ def test_nvidia_provider_uses_catalog_endpoint_and_bearer_key():
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(url=str(request.url), auth=request.headers["authorization"], model=request.read().decode())
-        return httpx.Response(200, json={"model": "nvidia/nemotron-3-super-120b-a12b", "choices": [{"message": {"content": "{}"}}]})
+        seen.update(
+            url=str(request.url),
+            auth=request.headers["authorization"],
+            model=request.read().decode(),
+        )
+        return httpx.Response(
+            200,
+            json={
+                "model": "nvidia/nemotron-3-super-120b-a12b",
+                "choices": [{"message": {"content": "{}"}}],
+            },
+        )
 
-    settings = ProviderSettings(provider="nvidia", model="nvidia/nemotron-3-super-120b-a12b", api_key="test-key", base_url="https://integrate.api.nvidia.com/v1")
-    response = NVIDIAProvider(settings, httpx.Client(transport=httpx.MockTransport(handler))).generate(request())
+    settings = ProviderSettings(
+        provider="nvidia",
+        model="nvidia/nemotron-3-super-120b-a12b",
+        api_key="test-key",
+        base_url="https://integrate.api.nvidia.com/v1",
+    )
+    response = NVIDIAProvider(
+        settings, httpx.Client(transport=httpx.MockTransport(handler))
+    ).generate(request())
     assert response.provider == "NVIDIA"
     assert seen["url"] == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert seen["auth"] == "Bearer test-key"
@@ -43,9 +60,17 @@ def test_nvidia_completion_path_is_appended_once():
         seen.append(str(request.url))
         return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
 
-    for base_url in ("https://integrate.api.nvidia.com/v1", "https://integrate.api.nvidia.com/v1/", "https://integrate.api.nvidia.com/v1/chat/completions"):
-        settings = ProviderSettings(provider="nvidia", model="nvidia/test-model", api_key="test-key", base_url=base_url)
-        NVIDIAProvider(settings, httpx.Client(transport=httpx.MockTransport(handler))).generate(request())
+    for base_url in (
+        "https://integrate.api.nvidia.com/v1",
+        "https://integrate.api.nvidia.com/v1/",
+        "https://integrate.api.nvidia.com/v1/chat/completions",
+    ):
+        settings = ProviderSettings(
+            provider="nvidia", model="nvidia/test-model", api_key="test-key", base_url=base_url
+        )
+        NVIDIAProvider(settings, httpx.Client(transport=httpx.MockTransport(handler))).generate(
+            request()
+        )
 
     assert seen == ["https://integrate.api.nvidia.com/v1/chat/completions"] * 3
 
@@ -61,20 +86,38 @@ def test_nvidia_completion_path_is_appended_once():
     ],
 )
 def test_nvidia_provider_preserves_http_error_status(status, expected):
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
-    provider = NVIDIAProvider(settings, httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status, json={"error": {"message": "catalog detail"}}))))
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
+    provider = NVIDIAProvider(
+        settings,
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    status, json={"error": {"message": "catalog detail"}}
+                )
+            )
+        ),
+    )
     with pytest.raises(ProviderError, match=expected) as error:
         provider.generate(request())
     assert "catalog detail" in str(error.value)
 
 
 def test_nvidia_account_entitlement_error_is_actionable():
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(404, json={"detail": "Function 'function-id': Not found for account 'account-id'"})
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    404,
+                    json={"detail": "Function 'function-id': Not found for account 'account-id'"},
+                )
+            )
+        ),
     )
     with pytest.raises(ProviderError, match="account-scoped 404") as error:
         provider.generate(request())
@@ -85,14 +128,25 @@ def test_nvidia_account_entitlement_error_is_actionable():
 
 
 def test_nvidia_generic_404_includes_model_and_handles_plain_text_safely():
-    settings = ProviderSettings(provider="nvidia", model="nvidia/test-model", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia",
+        model="nvidia/test-model",
+        api_key="test-key",
+        base_url="https://example.test/v1",
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(404, text="route missing; Bearer test-key; account account-id")
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    404, text="route missing; Bearer test-key; account account-id"
+                )
+            )
+        ),
     )
-    with pytest.raises(ProviderError, match="model 'nvidia/test-model' or endpoint was not found") as error:
+    with pytest.raises(
+        ProviderError, match="model 'nvidia/test-model' or endpoint was not found"
+    ) as error:
         provider.generate(request())
     assert "test-key" not in str(error.value)
     assert "account-id" not in str(error.value)
@@ -101,17 +155,32 @@ def test_nvidia_generic_404_includes_model_and_handles_plain_text_safely():
 @pytest.mark.parametrize(
     ("response", "expected"),
     [
-        (httpx.Response(200, text="<html>gateway error</html>", headers={"content-type": "text/html"}), "invalid JSON"),
+        (
+            httpx.Response(
+                200, text="<html>gateway error</html>", headers={"content-type": "text/html"}
+            ),
+            "invalid JSON",
+        ),
         (httpx.Response(200, json=[]), "expected an object"),
         (httpx.Response(200, json={"choices": []}), "missing a non-empty 'choices'"),
         (httpx.Response(200, json={"choices": [{}]}), r"missing 'choices\[0\].message'"),
-        (httpx.Response(200, json={"choices": [{"message": {}}]}), r"'choices\[0\]\.message\.content' is missing"),
-        (httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}), r"'choices\[0\]\.message\.content' is empty or invalid"),
+        (
+            httpx.Response(200, json={"choices": [{"message": {}}]}),
+            r"'choices\[0\]\.message\.content' is missing",
+        ),
+        (
+            httpx.Response(200, json={"choices": [{"message": {"content": ""}}]}),
+            r"'choices\[0\]\.message\.content' is empty or invalid",
+        ),
     ],
 )
 def test_nvidia_provider_reports_response_shape_errors(response, expected):
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
-    malformed = NVIDIAProvider(settings, httpx.Client(transport=httpx.MockTransport(lambda request: response)))
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
+    malformed = NVIDIAProvider(
+        settings, httpx.Client(transport=httpx.MockTransport(lambda request: response))
+    )
     with pytest.raises(ProviderError, match=expected):
         malformed.generate(request())
 
@@ -119,65 +188,111 @@ def test_nvidia_provider_reports_response_shape_errors(response, expected):
 @pytest.mark.parametrize(
     ("message", "expected"),
     [
-        ({"content": "", "reasoning_content": "private reasoning"}, "will not substitute private reasoning"),
+        (
+            {"content": "", "reasoning_content": "private reasoning"},
+            "will not substitute private reasoning",
+        ),
         ({"content": "", "tool_calls": [{"id": "call-1"}]}, "does not support tool-call execution"),
         ({"content": "", "refusal": "not allowed"}, "refused the task-analysis request"),
     ],
 )
 def test_nvidia_provider_reports_non_text_completion_modes(message, expected):
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"choices": [{"message": message, "finish_reason": "stop"}]}
+                )
+            )
+        ),
     )
     with pytest.raises(ProviderError, match=expected):
         provider.generate(request())
 
 
 def test_nvidia_provider_reports_length_limited_empty_completion():
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}]})
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+                )
+            )
+        ),
     )
     with pytest.raises(ProviderError, match="finish_reason='length'"):
         provider.generate(request())
 
 
 def test_nvidia_provider_accepts_structured_text_content():
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"choices": [{"message": {"content": [{"type": "text", "text": "{"}, {"type": "text", "text": "}"}]}}]})
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": [
+                                        {"type": "text", "text": "{"},
+                                        {"type": "text", "text": "}"},
+                                    ]
+                                }
+                            }
+                        ]
+                    },
+                )
+            )
+        ),
     )
     assert provider.generate(request()).text == "{}"
 
 
 def test_nvidia_provider_accepts_openai_compatible_success_response():
-    settings = ProviderSettings(provider="nvidia", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nvidia", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NVIDIAProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={
-                "id": "completion-id",
-                "model": "nvidia/test-model",
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
-                "usage": {
-                    "prompt_tokens": 1,
-                    "completion_tokens": 1,
-                    "total_tokens": 2,
-                    "prompt_tokens_details": {"cached_tokens": 0},
-                    "completion_tokens_details": {"reasoning_tokens": 3},
-                    "provider_specific": {"accounting_version": "v1"},
-                },
-            })
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    json={
+                        "id": "completion-id",
+                        "model": "nvidia/test-model",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "{}"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {
+                            "prompt_tokens": 1,
+                            "completion_tokens": 1,
+                            "total_tokens": 2,
+                            "prompt_tokens_details": {"cached_tokens": 0},
+                            "completion_tokens_details": {"reasoning_tokens": 3},
+                            "provider_specific": {"accounting_version": "v1"},
+                        },
+                    },
+                )
+            )
+        ),
     )
     response = provider.generate(request())
     assert response.text == "{}"
@@ -229,12 +344,18 @@ def test_nebius_selection_remains_explicit(monkeypatch):
 
 
 def test_nebius_openai_compatible_success_remains_supported():
-    settings = ProviderSettings(provider="nebius", api_key="test-key", base_url="https://example.test/v1")
+    settings = ProviderSettings(
+        provider="nebius", api_key="test-key", base_url="https://example.test/v1"
+    )
     provider = NebiusProvider(
         settings,
-        httpx.Client(transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"model": "test-model", "choices": [{"message": {"content": "{}"}}]})
-        )),
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"model": "test-model", "choices": [{"message": {"content": "{}"}}]}
+                )
+            )
+        ),
     )
     assert provider.generate(request()).text == "{}"
 
@@ -266,7 +387,11 @@ def test_task_analysis_accepts_fenced_and_surrounded_json(tmp_path: Path):
 
     class Provider:
         def generate(self, request):
-            return GenerationResponse(text="Here is the result:\n```json\n" + payload + "\n```", model="test", provider="test")
+            return GenerationResponse(
+                text="Here is the result:\n```json\n" + payload + "\n```",
+                model="test",
+                provider="test",
+            )
 
     result = analyze_task("Explain this", Provider(), tmp_path)
     assert result.task == "Explain this"
@@ -276,7 +401,11 @@ def test_task_analysis_accepts_fenced_and_surrounded_json(tmp_path: Path):
 def test_task_analysis_accepts_null_optional_lists(tmp_path: Path):
     class Provider:
         def generate(self, request):
-            return GenerationResponse(text='{"task_type":"task","domains":null,"confidence":0.5,"reasoning":"valid"}', model="test", provider="test")
+            return GenerationResponse(
+                text='{"task_type":"task","domains":null,"confidence":0.5,"reasoning":"valid"}',
+                model="test",
+                provider="test",
+            )
 
     assert analyze_task("Explain this", Provider(), tmp_path).domains == []
 
@@ -286,11 +415,12 @@ def test_task_analysis_ignores_provider_usage_metadata_but_keeps_strict_fields(t
         def generate(self, request):
             return GenerationResponse(
                 text='{"task_type":"explanation","confidence":0.8,"reasoning":"valid",'
-                     '"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,'
-                     '"prompt_tokens_details":{"cached_tokens":2},'
-                     '"completion_tokens_details":{"reasoning_tokens":3},'
-                     '"provider_field":{"value":"ignored"}}}',
-                model="test", provider="NVIDIA",
+                '"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,'
+                '"prompt_tokens_details":{"cached_tokens":2},'
+                '"completion_tokens_details":{"reasoning_tokens":3},'
+                '"provider_field":{"value":"ignored"}}}',
+                model="test",
+                provider="NVIDIA",
                 usage={"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 2}},
             )
 
@@ -303,8 +433,9 @@ def test_task_analysis_rejects_wrong_required_field_type_with_usage_metadata(tmp
         def generate(self, request):
             return GenerationResponse(
                 text='{"task_type":"explanation","confidence":"high","reasoning":"invalid",'
-                     '"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":2}}}',
-                model="test", provider="NVIDIA",
+                '"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":2}}}',
+                model="test",
+                provider="NVIDIA",
             )
 
     with pytest.raises(ProviderError, match="confidence"):
@@ -317,7 +448,11 @@ def test_task_analysis_retries_malformed_output_once(tmp_path: Path):
 
         def generate(self, request):
             self.calls += 1
-            text = "not json" if self.calls == 1 else '{"task_type":"task","confidence":0.5,"reasoning":"retry"}'
+            text = (
+                "not json"
+                if self.calls == 1
+                else '{"task_type":"task","confidence":0.5,"reasoning":"retry"}'
+            )
             return GenerationResponse(text=text, model="test", provider="test")
 
     provider = Provider()
@@ -325,7 +460,9 @@ def test_task_analysis_retries_malformed_output_once(tmp_path: Path):
     assert provider.calls == 2
 
 
-@pytest.mark.parametrize("text", ["not json", '{"task_type":"task"}', '{"task_type":"task","confidence":0.5'])
+@pytest.mark.parametrize(
+    "text", ["not json", '{"task_type":"task"}', '{"task_type":"task","confidence":0.5']
+)
 def test_task_analysis_rejects_invalid_or_incomplete_output(tmp_path: Path, text: str):
     class Provider:
         def generate(self, request):
@@ -343,10 +480,20 @@ def test_context_pack_bounds_analysis_prompt_and_assembles_packet(tmp_path: Path
         def generate(self, request):
             calls.append(request)
             if len(calls) == 1:
-                return GenerationResponse(text='{"task_type":"explanation","domains":["orchestration"],"keywords":["context"],"likely_files":["orchestrator.py"],"confidence":0.8,"reasoning":"valid"}', model="test", provider="test")
-            return GenerationResponse(text='{"priority_paths":[],"important_symbols":[],"reasoning":"valid"}', model="test", provider="test")
+                return GenerationResponse(
+                    text='{"task_type":"explanation","domains":["orchestration"],"keywords":["context"],"likely_files":["orchestrator.py"],"confidence":0.8,"reasoning":"valid"}',
+                    model="test",
+                    provider="test",
+                )
+            return GenerationResponse(
+                text='{"priority_paths":[],"important_symbols":[],"reasoning":"valid"}',
+                model="test",
+                provider="test",
+            )
 
-    packet = ContextOrchestrator(tmp_path, Provider(), budget=ContextBudget(max_files=3, max_tokens=1000)).build("Explain the context packet", limit=20)
+    packet = ContextOrchestrator(
+        tmp_path, Provider(), budget=ContextBudget(max_files=3, max_tokens=1000)
+    ).build("Explain the context packet", limit=20)
     assert packet.task_analysis.task_type == "explanation"
     assert len(calls) == 2
     assert "Bounded repository retrieval metadata" in calls[0].user

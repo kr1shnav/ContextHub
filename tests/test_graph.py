@@ -17,5 +17,6 @@ def test_graph_neighbors_and_containment(tmp_path: Path):
     (tmp_path / "mod.py").write_text("class Store:\n    def get(self):\n        pass\n")
     graph = build_code_graph(scan_repository(tmp_path))
     assert "mod.py:Store" in graph.neighbors("mod.py")
-    assert "mod.py:Store:get" in graph.nodes or any(edge.target.endswith(":get") for edge in graph.edges)
-
+    assert "mod.py:Store:get" in graph.nodes or any(
+        edge.target.endswith(":get") for edge in graph.edges
+    )

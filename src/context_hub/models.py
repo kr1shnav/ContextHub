@@ -1,9 +1,9 @@
 """Stable repository-intelligence data contracts."""
+
 from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -50,4 +50,3 @@ class RepositoryFile(BaseModel):
 class Repository(BaseModel):
     root: str
     files: list[RepositoryFile] = Field(default_factory=list)
-

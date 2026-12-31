@@ -46,4 +46,3 @@ class RetrievalResult(BaseModel):
         elif self.reasons and not self.reason:
             self.reason = "; ".join(self.reasons)
         return self
-

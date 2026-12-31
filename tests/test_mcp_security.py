@@ -6,7 +6,6 @@ from context_hub.mcp_server import register_tools
 from context_hub.orchestration.models import ContextStatistics
 
 
-
 class FakeServer:
     def __init__(self):
         self.tools = {}
@@ -21,11 +20,16 @@ class FakeServer:
 
 def make_server(tmp_path: Path) -> FakeServer:
     (tmp_path / "auth.py").write_text("def login():\n    return True\n", encoding="utf-8")
-    (tmp_path / "app.py").write_text("from auth import login\n\ndef run():\n    return login()\n", encoding="utf-8")
+    (tmp_path / "app.py").write_text(
+        "from auth import login\n\ndef run():\n    return login()\n", encoding="utf-8"
+    )
     return register_tools(FakeServer(), tmp_path)
 
 
-@pytest.mark.parametrize("path", ["../app.py", "..\\app.py", "C:\\outside.py", "\\\\server\\share\\file.py", "src/../app.py"])
+@pytest.mark.parametrize(
+    "path",
+    ["../app.py", "..\\app.py", "C:\\outside.py", "\\\\server\\share\\file.py", "src/../app.py"],
+)
 def test_file_tools_reject_traversal_and_absolute_windows_paths(tmp_path: Path, path: str):
     server = make_server(tmp_path)
     for tool in ("inspect_file", "get_dependencies"):
@@ -65,7 +69,7 @@ def test_search_filters_unsafe_index_paths(tmp_path: Path, monkeypatch):
 
     class Result:
         def __init__(self, path):
-            self.path, self.symbol, self.score = path, None, .5
+            self.path, self.symbol, self.score = path, None, 0.5
             self.signals, self.reasons, self.metadata, self.estimated_tokens = [], [], {}, 1
 
     class Engine:
@@ -87,7 +91,15 @@ def test_packet_serializer_redacts_secrets_and_recomputes_statistics(tmp_path: P
 
     class Item:
         path, symbol, source, score, reason, distance, estimated_tokens, metadata, content = (
-            "app.py", None, "retrieval", .8, "match", 0, 99, {}, "NEBIUS_API_KEY='super-secret'\nAuthorization: Bearer abc123"
+            "app.py",
+            None,
+            "retrieval",
+            0.8,
+            "match",
+            0,
+            99,
+            {},
+            "NEBIUS_API_KEY='super-secret'\nAuthorization: Bearer abc123",
         )
 
     class Packet:
@@ -118,7 +130,10 @@ def test_provider_error_is_safe_and_does_not_log_secret(tmp_path: Path, monkeypa
 
     from context_hub.providers import ProviderError
 
-    monkeypatch.setattr("context_hub.mcp_server.get_provider", lambda: (_ for _ in ()).throw(ProviderError("API_KEY=super-secret")))
+    monkeypatch.setattr(
+        "context_hub.mcp_server.get_provider",
+        lambda: (_ for _ in ()).throw(ProviderError("API_KEY=super-secret")),
+    )
     with pytest.raises(RuntimeError, match="Context provider unavailable") as error:
         server.tools["build_context_packet"]("task")
     assert "super-secret" not in str(error.value)
