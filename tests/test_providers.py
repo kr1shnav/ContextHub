@@ -11,6 +11,7 @@ from context_hub.orchestration import ContextBudget, ContextOrchestrator
 from context_hub.providers import NVIDIAProvider, ProviderError, get_provider
 from context_hub.providers.config import ProviderSettings
 from context_hub.providers.models import GenerationRequest, GenerationResponse
+from context_hub.storage import index_repository
 
 
 def request() -> GenerationRequest:
@@ -399,7 +400,9 @@ def test_provider_status_uses_selected_provider_without_network(monkeypatch):
     assert "nvidia-test-key" not in result.stdout
 
 
-def test_analyze_explicit_nvidia_missing_key_does_not_fall_back(monkeypatch):
+def test_analyze_explicit_nvidia_missing_key_does_not_fall_back(monkeypatch, tmp_path):
+    index_repository(tmp_path)
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CONTEXT_HUB_PROVIDER", "nvidia")
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     result = CliRunner().invoke(app, ["analyze", "Explain the architecture", "--hosted"])
